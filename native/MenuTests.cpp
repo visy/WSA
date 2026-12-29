@@ -1,0 +1,320 @@
+// Exercise the real parser and Win32 adapter without an emulator or ROM.
+#define UNICODE
+#define _UNICODE
+#define WSA_MENU_TEST
+#include <windows.h>
+#include <tchar.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+#include <utility>
+#include <cstdint>
+#include <string>
+
+#define CHECK(test) do { if (!(test)) { std::fprintf(stderr, "Line %d: %s\n", __LINE__, #test); std::exit(1); } } while(false)
+
+using U = std::uint32_t;
+constexpr int MEMORY_BANKS = 4;
+constexpr int ABFLAG_RAM = 1, ABFLAG_ROM = 2, ABFLAG_IO = 8, ABFLAG_RTG = 16;
+struct Bank { int flags; } chip{1}, kick{2}, io{8};
+Bank* mem_banks[] = {&chip, &chip, &kick, &io};
+struct Prefs {
+    bool address_space_24 = true, cpu_thread = false;
+    wchar_t config_window_title[16] = L"TestApp";
+    struct { struct { int width = 752, height = 576; } gfx_size_win; } gfx_monitor[1];
+    struct { struct { int id = 0, mode = 0; } jd[1]; } jports[2];
+    int input_mouse_untrap = 1, input_tablet = 1;
+} currprefs, changed_prefs;
+constexpr int MAX_INPUT_DEVICES = 20, IDTYPE_JOYSTICK = 0, IDTYPE_MOUSE = 1;
+constexpr int JSEM_MICE = 200, JSEM_JOYS = 100, JSEM_KBDLAYOUT = 0;
+constexpr int JSEM_MODE_MOUSE = 2, JSEM_MODE_JOYSTICK = 3;
+constexpr int MOUSEUNTRAP_MAGIC = 1, TABLET_MOUSEHACK = 1, TABLET_OFF = 0;
+int focus = 1, mouseactive, updates, acquired, validated = -1;
+bool wsa_portable() { return true; }
+void setmouseactive(int, int active) { mouseactive = active; }
+void set_config_changed() { ++updates; }
+std::vector<std::wstring> pads;
+int inputdevice_get_device_total(int type) {
+    return type == IDTYPE_MOUSE ? 2 : static_cast<int>(pads.size());
+}
+const wchar_t* inputdevice_get_device_unique_name(int type, int i) {
+    if (type == IDTYPE_MOUSE) return i ? L"WINMOUSE1" : L"RAW";
+    return pads.at(i).c_str();
+}
+const wchar_t* inputdevice_get_device_name(int type, int i) {
+    return inputdevice_get_device_unique_name(type,i);
+}
+int inputdevice_joyport_config(Prefs* p, const wchar_t* name, const wchar_t*, int port,
+        int mode, int, int, int, bool) {
+    CHECK(mode == (port ? JSEM_MODE_JOYSTICK : JSEM_MODE_MOUSE));
+    std::wstring id = name;
+    auto& d = p->jports[port].jd[0];
+    d.mode = mode;
+    d.id = id.starts_with(L"kbd") ? std::stoi(id.substr(3))-1 :
+        id.starts_with(L"joy") ? JSEM_JOYS+std::stoi(id.substr(3)) : JSEM_MICE+std::stoi(id.substr(5));
+    return 1;
+}
+void inputdevice_validate_jports(Prefs*, int port, void*) { validated = port; }
+void inputdevice_updateconfig(Prefs* a, Prefs* b) { *b = *a; }
+void inputdevice_acquire(int) { ++acquired; }
+struct AmigaMonitor { HWND hMainWnd; int in_sizemove = 0, window_extra_height = 0; };
+bool pause_emulation, quit_program;
+int isfullscreen() { return 0; }
+unsigned bankindex(U p) { return p >> 16; }
+unsigned char mem[0x40000];
+unsigned reads;
+bool valid_address(U p, U n) { return p < sizeof mem && n <= sizeof mem - p; }
+unsigned get_byte(U p) {
+    CHECK(p < 0x30000 && mem_banks[bankindex(p)] != &io);
+    ++reads;
+    return mem[p];
+}
+std::vector<std::pair<int,int>> keys;
+bool wsa_menu_key(int, int, bool);
+bool controlHeld;
+void inputdevice_do_keyboard(int k, int v) {
+    if (wsa_menu_key(k,v,controlHeld)) return;
+    if (k == 0x63) controlHeld = v != 0;
+    keys.emplace_back(k,v);
+}
+
+HWND active;
+#define GetForegroundWindow() active
+#include "menu.hpp"
+#include "controls.hpp"
+#undef GetForegroundWindow
+
+void word(U p, U n) { mem[p] = n >> 8; mem[p+1] = n; }
+void put(U p, U n) { word(p,n >> 16); word(p+2,n); }
+void str(U p, const char* s) { std::memcpy(mem+p,s,std::strlen(s)+1); }
+constexpr U exec = 0x400, lib = 0x700, win = 0x800, menu = 0x900;
+constexpr U first = 0x1000, second = 0x1100, child = 0x1200, grey = 0x1300, plain = 0x1400;
+
+void item(U p, const char* label, U flags, char command, U next = 0) {
+    put(p,next);
+    word(p+12,flags);
+    put(p+18,p+40);
+    put(p+52,p+80);
+    str(p+80,label);
+    mem[p+26] = command;
+}
+void fixture() {
+    std::memset(mem,0,sizeof mem);
+    put(4,exec);
+    put(exec+378,0x600);
+    put(0x600,lib);
+    mem[0x608] = 9;
+    put(0x60a,0x20000);
+    str(0x20000,"exec.library");
+    put(lib,exec+382);
+    mem[lib+8] = 9;
+    put(lib+10,0x20105);
+    str(0x20105,"intuition.library");
+    word(lib+20,39);
+    put(lib+52,win);
+    put(lib+56,0xa00);
+    put(lib+60,0xa00);
+    word(win+8,320);
+    word(win+10,200);
+    put(win+28,menu);
+    put(win+32,0xffff);
+    str(0xffff,"Hello");
+    put(win+46,0xa00);
+    put(win+82,0x100);
+    word(menu+12,1);
+    put(menu+14,0xb00);
+    str(0xb00,"File & Edit");
+    put(menu+18,first);
+    item(first,"  Save  ",0x117,'s',second);
+    item(second,"Tools",0x12,0,grey);
+    put(second+28,child);
+    item(child,"Go",0x16,'G');
+    item(grey,"Disabled",6,'X',plain);
+    item(plain,"No key",0x12,0);
+}
+
+wsa_menu::Snapshot readGuest() {
+    reads = 0;
+    wsa_menu::Banks banks;
+    auto s = wsa_menu::Reader<wsa_menu::Banks>(banks).read();
+    CHECK(reads < 64000);
+    return s;
+}
+LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (wsa_controls::message(h,m,w,l)) return 0;
+    if (wsa_menu::message(h,m,w,l)) return 0;
+    return DefWindowProc(h,m,w,l);
+}
+int main() {
+    using namespace wsa_menu;
+    fixture();
+    auto s = readGuest();
+    CHECK(s.window == win && s.title == L"Hello");
+    CHECK(s.menus.size() == 1 && s.menus[0].name == L"File & Edit");
+    auto& a = s.menus[0].children;
+    CHECK(a.size() == 4 && a[0].enabled && a[0].checked);
+    CHECK(a[0].name == L"Save\tRight Amiga+S" && a[0].rawKey == 0x21);
+    CHECK(a[1].children.size() == 1 && a[1].children[0].rawKey == 0x24);
+    CHECK(!a[2].enabled && !a[3].enabled);
+    CHECK(dispatch(s,readGuest(),a[0].command,inputdevice_do_keyboard));
+    const std::vector<std::pair<int,int>> expected{{0x67,1},{0x21,1},{0x21,0},{0x67,0}};
+    CHECK(keys == expected);
+    word(first+12,7);
+    CHECK(!dispatch(s,readGuest(),a[0].command,inputdevice_do_keyboard));
+    CHECK(keys == expected);
+    fixture(); word(menu+12,0); CHECK(!readGuest().menus[0].children[0].enabled);
+    fixture(); mem[child+26] = 'S'; CHECK(!readGuest().menus[0].children[0].enabled);
+    fixture(); put(first,first); CHECK(readGuest().menus.empty());
+    fixture(); put(menu,menu); CHECK(readGuest().menus.empty());
+    fixture(); put(child+28,first); CHECK(readGuest().menus.empty());
+    fixture(); put(0x600,0x600); CHECK(!readGuest().window);
+    fixture(); put(win+46,0xaaa); CHECK(!readGuest().window);
+    fixture(); put(win+24,0x10000); CHECK(readGuest().menus.empty());
+    fixture(); word(win+44,1); CHECK(readGuest().menus.empty());
+    fixture(); put(lib+52,0xfffffff8); CHECK(!readGuest().window);
+    fixture(); put(lib+52,0x20000); CHECK(!readGuest().window);
+    fixture(); put(lib+52,0x803); CHECK(!readGuest().window);
+    fixture(); put(menu+14,0x30000); CHECK(readGuest().menus.empty());
+    fixture(); std::memset(mem+0xffff,'A',161); CHECK(readGuest().title.empty());
+    fixture(); put(menu+18,0x1fff0); CHECK(readGuest().menus.empty());
+
+    fixture();
+    SetEnvironmentVariableW(L"WSA_INTUITION",L"1");
+    WNDCLASSW cls{};
+    cls.hInstance = GetModuleHandle(nullptr);
+    cls.lpfnWndProc = proc;
+    cls.lpszClassName = L"WSAMenuTest";
+    CHECK(RegisterClassW(&cls));
+    HWND h = CreateWindowExW(0, cls.lpszClassName, L"TestApp", WS_OVERLAPPEDWINDOW,
+                             0,0,720,480,nullptr,nullptr,cls.hInstance,nullptr);
+    CHECK(h);
+    AmigaMonitor monitor{h};
+    RECT initial{}, withMenu{};
+    GetClientRect(h,&initial);
+    poll(&monitor);
+    CHECK(GetMenu(h) && GetMenuItemCount(GetMenu(h)) == 1);
+    GetClientRect(h,&withMenu);
+    CHECK(initial.bottom == withMenu.bottom);
+    wchar_t text[128]{};
+    GetWindowTextW(h,text,128);
+    CHECK(std::wstring(text) == L"Hello \u2014 TestApp");
+    HMENU bar = GetMenu(h), file = GetSubMenu(bar,0);
+    GetMenuStringW(bar,0,text,128,MF_BYPOSITION);
+    CHECK(std::wstring(text) == L"File && Edit");
+    CHECK(GetMenuState(file,0,MF_BYPOSITION) & MF_CHECKED);
+    CHECK(GetMenuState(file,2,MF_BYPOSITION) & MF_GRAYED);
+    CHECK(GetMenuState(file,3,MF_BYPOSITION) & MF_GRAYED);
+    CHECK(GetMenuItemID(GetSubMenu(file,1),0) == a[1].children[0].command);
+    GetMenuStringW(file,0,text,128,MF_BYPOSITION);
+    CHECK(std::wstring(text) == L"Save\tCtrl+S");
+    keys.clear();
+    CHECK(!wsa_menu_key(0x21,1,true)); // Background window.
+    active = h;
+    CHECK(!wsa_menu_key(0x21,1,false));
+    CHECK(!wsa_menu_key(0x35,1,true));
+    controlHeld = true;
+    state.next = GetTickCount64() + 200;
+    CHECK(wsa_menu_key(0x21,1,true));
+    CHECK(wsa_menu_key(0x21,0,false));
+    CHECK(controlHeld);
+    const std::vector<std::pair<int,int>> translated{
+        {0x63,0},{0x67,1},{0x21,1},{0x21,0},{0x67,0},{0x63,1}};
+    CHECK(keys == translated);
+    controlHeld = false;
+    active = nullptr;
+
+    namespace controls = wsa_controls;
+    controls::poll(&monitor);
+    HMENU system = GetSystemMenu(h,FALSE);
+    HMENU options = GetSubMenu(system,0);
+    CHECK(options && GetMenu(h) == bar && wsa_native_scale() == 2);
+    auto reopen = [&]() {
+        SendMessage(h,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(options),0);
+    };
+    auto select = [&](UINT cmd) {
+        SendMessage(h,WM_SYSCOMMAND,cmd,0);
+        CHECK(controls::state.pending == cmd);
+        controls::poll(&monitor);
+        CHECK(controls::state.pending == 0);
+        reopen();
+        CHECK(GetMenuState(options,cmd,MF_BYCOMMAND) != static_cast<UINT>(-1));
+    };
+    CHECK(GetMenuState(options,controls::padBase,MF_BYCOMMAND) == static_cast<UINT>(-1));
+    CHECK(GetMenuState(options,controls::scaleBase+32,MF_BYCOMMAND) & MF_CHECKED);
+    for (int i = 1; i <= 5; ++i) {
+        select(controls::scaleBase + i*16);
+        CHECK(wsa_native_scale() == i && updates == i);
+        CHECK(GetMenuState(options,controls::scaleBase+i*16,MF_BYCOMMAND) & MF_CHECKED);
+    }
+    select(controls::windowsMouse);
+    CHECK(validated == 0 && acquired == 1 && currprefs.jports[0].jd[0].id == JSEM_MICE+1);
+    CHECK(currprefs.input_tablet == TABLET_MOUSEHACK);
+    select(controls::rawMouse);
+    CHECK(currprefs.jports[0].jd[0].id == JSEM_MICE && !currprefs.input_tablet);
+    select(controls::keyboardMouse);
+    CHECK(currprefs.jports[0].jd[0].id == 1 && !currprefs.input_tablet);
+    pads = {L"Pad & 1", L"Pad 2"};
+    reopen();
+    GetMenuStringW(options,controls::padBase,text,128,MF_BYCOMMAND);
+    CHECK(std::wstring(text).find(L"&&") != std::wstring::npos);
+    pads[1] = L"Hot swap";
+    select(controls::padBase+16); // Stale popup after device replacement.
+    CHECK(acquired == 3);
+    select(controls::padBase+16);
+    CHECK(validated == 1 && acquired == 4 && currprefs.jports[1].jd[0].id == JSEM_JOYS+1);
+    select(controls::keypad);
+    CHECK(currprefs.jports[1].jd[0].id == 0);
+    select(controls::fullView);
+    CHECK(GetPropW(h,L"WSA.FullScreenView"));
+    select(controls::fullView);
+    CHECK(!GetPropW(h,L"WSA.FullScreenView"));
+    CHECK(wsa_amiga_key(0x58,1) == 0x58 && wsa_amiga_key(0x58,0) == 0x58);
+    select(controls::functionKeys);
+    CHECK(wsa_amiga_key(0x58,1) == 0x66 && wsa_amiga_key(0x59,1) == 0x67);
+    select(controls::functionKeys);
+    CHECK(wsa_amiga_key(0x58,0) == 0x66 && wsa_amiga_key(0x59,0) == 0x67);
+    CHECK(GetMenu(h) == bar);
+    reads = 0;
+    state.next = GetTickCount64() + 200;
+    poll(&monitor);
+    CHECK(!reads);
+    SendMessage(h,WM_COMMAND,a[0].command,0);
+    CHECK(state.pending == a[0].command);
+    CHECK(title(h,L"TestApp"));
+    put(win+28,0);
+    SendMessage(h,WM_ENTERMENULOOP,0,0);
+    state.next = 0;
+    poll(&monitor);
+    CHECK(GetMenu(h) == bar);
+    SendMessage(h,WM_EXITMENULOOP,0,0);
+    poll(&monitor);
+    CHECK(state.pending == 0 && !GetMenu(h) && !IsMenu(bar));
+    CHECK(GetSubMenu(system,0) == options);
+    CHECK(!wsa_menu_key(0x21,1,true));
+    CHECK(!monitor.window_extra_height && !monitor.in_sizemove);
+    put(lib+52,0);
+    state.next = 0;
+    poll(&monitor);
+    GetWindowTextW(h,text,128);
+    CHECK(std::wstring(text) == L"TestApp");
+    fixture();
+    state.next = 0;
+    poll(&monitor);
+    bar = GetMenu(h);
+    CHECK(bar);
+    currprefs.cpu_thread = true;
+    state.next = 0;
+    reads = 0;
+    poll(&monitor);
+    CHECK(!reads && !GetMenu(h) && !IsMenu(bar));
+    currprefs.cpu_thread = false;
+    state.next = 0;
+    poll(&monitor);
+    bar = GetMenu(h);
+    CHECK(bar);
+    DestroyWindow(h);
+    CHECK(!state.owner && !state.bar && !IsMenu(bar));
+    CHECK(!controls::state.owner && !IsMenu(options));
+    std::puts("Intuition, native menus, accelerators, mouse, joystick, scale and lifetime passed.");
+}

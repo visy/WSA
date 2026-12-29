@@ -1,0 +1,41 @@
+# Windows x64 checks
+
+Tested on 29 December 2026 using the integrated WinUAE build pinned in `tools/build-engine.ps1`. Tests use disposable directories below `work` and read-only input media. No guest games or commercial system files are in the repository.
+
+## Reproduce
+
+~~~powershell
+.\build.ps1 -Test -Live
+.\tools\test-media.ps1 -Offline
+$env:WSA_LHA_SAMPLES = 'E:\games\amiga'
+$check = '.\tests\bin\Release\net8.0-windows\Tests.exe'
+& $check --media --scan $env:WSA_LHA_SAMPLES
+& $check --window media\archives\hippoplayer.lha open 16
+& $check --window media\archives\pt23d.lha open 16
+~~~
+
+Use your own local path in place of the sample drive. Omit `-Offline` if you need to fetch the optional fixtures. For WHDLoad tests place the pinned [user small archive](https://www.whdload.de/whdload/WHDLoad_usr_small.lha) under `media`. The live window harness watches only the engine process it created. It closes the window when the interval expires. A working render child alone cannot establish gameplay, audio, input accuracy or document compatibility.
+
+| Check | Observed |
+|---|---|
+| Native host | 34 unregistered Explorer menu checks, COM lifetime and three actual test-process dispatches passed. Per-user Explorer registration and the default action in a real Explorer desktop still need testing. |
+| OFS, FFS, RDB | Synthetic disk geometry, recovery, corruption, extraction and simulated drive lifecycle tests passed. The managed shell denied live inspection of DOS device letters. |
+| File sharing | Three concurrent guests ran the diagnostic from a read-only Windows volume. Each wrote its own response on Work. Attempts to create a file on the read-only volume failed. The test included non-ASCII and comma-containing paths. NTFS metadata cases passed. Creating test hard links, symlinks and junctions was restricted. |
+| Firmware | Unicorn 68000 and 68020 checks cover guest code, failure cleanup and missing or corrupt extensions. Actual 68000/OCS, 68020/AGA and 68060/AGA boots all reported a verified ROM module. |
+| Presentation | The hardware D3D11 test presented and read back pixels, resized, encountered a forced resize failure and continued presenting on the fallback HWND chain. Run the command in `graphics/Smoke.cpp` from the VS x64 tools prompt. |
+| Decorations | The real 68k WindowTest produced a native title and a 252×194 client clipped from a 752×576 renderer on all three profiles. No WinUAE status child was visible. |
+| Menus and controls | Synthetic Intuition structures and hidden Windows handles exercised menus, Ctrl shortcuts, joystick changes, keyboard mouse, all five scale selections and the full-view toggle. USB devices were simulated. Cursor tests verified pixels, hotspot, scaling, invalid memory and GDI lifetime. |
+| Application sessions | HippoPlayer reached the time display in a 256×254 client. ProTracker opened its own session. The three Deluxe Paint SCPs booted to AROS Workbook with native menus. All three guests stayed up concurrently for over 50 seconds. User interaction with these applications and actual sound output were not verified. |
+| WHDLoad | Verified all 210 package members and the main executable digest. Arkanoid and Alien Breed II AGA archive launches used the real loader and displayed changing video modes without a reported CPU halt during a short run. No gameplay or save compatibility claim. |
+| Deluxe Paint III | Queried DF0 from AmigaDOS, found DPaint and its icon, launched the tool via WBStartup and observed a 640×400 display transition. The verified set has a separate direct-open profile. Drawing, tool cursors and saving still need a user-driven test. |
+
+## Local game collection
+
+The read-only survey validated every CRC across 2,252 LHAs and 103,245 entries. It also checked all 1,592 ADF files. The 1,587 DOS-style images had valid bootblock sums. The other five had UAE extended headers. 1,246 contained supported filesystem roots. Traversal and file reads succeeded on 1,139 complete images. Another 107 failed one or more strict checks. The remaining 341 DOS-style bootblocks lacked a recognized filesystem root. A checksum is only a boot candidate test.
+
+## Manual desktop checks
+
+- Enable Explorer integration and press Enter on the included `WindowTest`. Check Alt+Tab, title-bar drag, different monitor DPIs, Alt+Space, 1× to 5× and the full-screen-view toggle. Try an ordinary Windows document afterward.
+- Open FirstLight.adf in Explorer. Check the mapped letter, run Hello, edit the mirror ReadMe and eject. Mount again to verify persistence. Compare the original image hash before and after.
+- Open two applications, play a module you own in HippoPlayer and switch focus. Confirm background sound, pointer hot spots, text entry and that the other app does not receive keyboard input.
+- Connect a USB gamepad. Select it from the Amiga system submenu, verify directions and both buttons, disconnect it and test the keyboard mode. Check a custom .cur cursor over a desktop application and the guest sprite in a hardware game.
