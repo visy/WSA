@@ -20,6 +20,8 @@ $cache = [guid]::NewGuid().ToString()
 & $check --window work\demo\FirstLight.adf boot 8 --reuse $cache --expect-restore
 & $check --window work\demo\FirstLight.adf boot 8 --reuse $cache --original
 & $check --window media\archives\hippoplayer.lha open 25 --test-hip
+& $check --window 'E:\games\amiga\adfs\North & South.adf' boot 50 --test-north-south --mouse-scale 6
+& $check --window 'E:\games\amiga\adfs\Super Wonderboy in Monsterland.adf' boot 30 --test-wonderboy
 & $check --window media\archives\pt23d.lha open 16
 ~~~
 
@@ -37,13 +39,14 @@ Use your own local path in place of the sample drive. Omit `-Offline` if you nee
 | Firmware | Unicorn 68000 and 68020 checks cover guest code, failure cleanup and missing or corrupt extensions. Actual 68000/OCS, 68020/AGA and 68060/AGA boots all reported a verified ROM module. |
 | Presentation | The hardware D3D11 test presented and read back pixels, resized, encountered a forced resize failure and continued presenting on the fallback HWND chain. Run the command in `graphics/Smoke.cpp` from the VS x64 tools prompt. |
 | Decorations | The real 68k WindowTest produced a native title and a 252×194 client clipped from a 752×576 renderer on all three profiles. No WinUAE status child was visible. |
-| Menus and controls | Synthetic Intuition structures and hidden Windows handles exercised menus, Ctrl shortcuts, joystick changes, keyboard mouse, all five scale selections and the full-view toggle. USB devices were simulated. Cursor tests verified pixels, hotspot, scaling, invalid memory and GDI lifetime. |
+| Game mouse | Sent mouse motion to the render child and checked screenshots from the test process. The North & South language screen arrow moved from (12, 8) to (156, 68) and back at 6×. The Super Wonderboy FLASHTRO trainer highlight moved from row 1 to 7 and back at 2×. |
+| Menus and controls | Synthetic Intuition structures and hidden Windows handles exercised menus, Ctrl shortcuts, device changes, keyboard mouse, scale selections and the full-view toggle. Cursor tests checked Windows pointer hiding and restoration, hotspot, scaling, invalid memory and GDI lifetime. A connected USB controller (2DC8:3106) was detected and assigned to port 2 at startup. Hot-plug and manual overrides were simulated. |
 | Application sessions | HippoPlayer, ProTracker 2.3d and the supplied three-disk Deluxe Paint III set launched concurrently. All three waited for image content and appeared at 4× on the test monitor. Observed clients measured 512×508, 1280×1024 and 1280×800 respectively. The tracker used AGA. No manual interaction or sound check. |
 | Scale | The live WindowTest changed from 252×194 at 2× to 378×291 at 3× to 2646×2037 at 21× in Fit. A fresh process restored the saved Fit preference. Unit tests cover fractional DPI and screen limits. Physical mixed-DPI monitor changes still need manual testing. |
 | Title bar | The FirstLight test found the scale button next to the standard caption controls, clicked it through every integer from 2× to 10× and verified the wrap to 1× and the saved value. |
 | Checkpoints | On 68000 and 68020 the restored firmware reached the new program and the current Windows shares. A changed, read-only host folder supplied the probe, which wrote to a new Work folder. FirstLight and Fizzleboot switched displays across compatible floppy checkpoints on both models. Corrupted records fall back to a fresh boot. |
 | Floppy speed | An OCS FirstLight run showed a first window at 5.1 s with original timing, 3.5 s with turbo reads on a fresh startup and 2.7 s with turbo reads and a cached boot. The log showed direct DF0 DMA only in turbo mode. Single runs measured from process start, polled at 200 ms. Results include startup and presentation time. |
-| WHDLoad | Verified all 210 package members and the main executable digest. Arkanoid and Alien Breed II AGA archive launches used the real loader and displayed changing video modes without a reported CPU halt during a short run. No gameplay or save compatibility claim. |
+| WHDLoad | Verified all 210 package members and the main executable digest. Arkanoid and Alien Breed II AGA archive launches used the real loader. Emmanuelle v1.2 progressed past the Kickstart requester using a local mirrored Kickstart 1.3 dump and its SKick RTB. Checked the session's 256 KiB ROM and matching relocation file. No gameplay or save compatibility claim. |
 | Deluxe Paint III | Queried DF0 from AmigaDOS, found DPaint and its icon, launched the tool via WBStartup and observed a 640×400 display transition. The verified set has a separate direct-open profile. Drawing, tool cursors and saving still need a user-driven test. |
 
 ## Local game collection
@@ -55,4 +58,4 @@ The read-only survey validated every CRC across 2,252 LHAs and 103,245 entries. 
 - Enable Explorer integration and press Enter on the included `WindowTest`. Check Alt+Tab, title-bar drag, different monitor DPIs, Alt+Space, 1× to 5× and the full-screen-view toggle. Try an ordinary Windows document afterward.
 - Double-click FirstLight.adf in Explorer and verify the Copper display. Close the guest and repeat with Enter. Right-click the image and choose **Mount Amiga disk**. Check the mapped letter, run Hello, edit the mirror ReadMe and eject. Mount again to verify persistence. Compare the original image hash before and after.
 - Open two applications, play a module you own in HippoPlayer and switch focus. Confirm background sound, pointer hot spots, text entry and that the other app does not receive keyboard input.
-- Connect a USB gamepad. Select it from the Amiga system submenu, verify directions and both buttons, disconnect it and test the keyboard mode. Check a custom .cur cursor over a desktop application and the guest sprite in a hardware game.
+- Connect a USB gamepad. Check automatic selection under the Amiga system submenu, verify directions and both buttons, disconnect it and test the numpad. Check a custom .cur cursor over a desktop application. In a hardware game, move across the window edge in both directions and check that only the guest pointer is visible inside.

@@ -12,6 +12,8 @@ WSA opens Amiga software from 64-bit Windows Explorer. Each launch has its own e
 
 For WHDLoad installs, choose **General → Install WHDLoad**. WSA checks Downloads for the official 21.0 user-small archive before trying the [official site](https://www.whdload.de/).
 
+Some WHDLoad games need an original Kickstart ROM even when WSA boots with AROS. Put your ROM and matching [SKick relocation file](https://aminet.net/package/util/boot/skick346) in `%LOCALAPPDATA%\AmigaSubsystem\Guest\Devs\Kickstarts` or in a private `Kickstarts` folder next to `AmigaSubsystem.exe`. For example, Emmanuelle needs `kick34005.A500` and `kick34005.A500.RTB`. WSA can also use a matching ROM selected on **Firmware** and an RTB beside it. Keep these files private.
+
 ## Explorer integration and repair
 
 Registration applies only to the current Windows user. The classic Explorer extension reads a small local file header to identify Amiga software, including programs with no extension. It can offer a default action for recognized content. WSA also registers **Open with** and a separate **Open with Windows Subsystem for Amiga** command for `.adf`, `.hdf`, `.rdb`, `.scp`, `.lha` and `.slave`. It leaves Windows EXE associations and your chosen default applications intact.
@@ -54,7 +56,7 @@ The helper keeps the original as a backup. It copies the Git checkout, local med
 | Data ADF, flat HDF or RDB | Mount recognized AmigaDOS volumes and open them in Explorer. Hold Shift while right-clicking for manual boot and other profiles. |
 | SCP flux dump | Open a recognized tool disk or boot directly. Selecting the Program disk also loads matching Art Disk and Animation images from the same directory. |
 | LHA with a single slave, ordinary application or floppy set | Extract into a persistent local cache, select an unambiguous target and launch it. Browse ambiguous archives in Explorer. Up to four floppies are attached. |
-| WHDLoad slave or matching project icon | Use the installed loader with PRELOAD, and DATA=data when present. Some installs require [original ROMs and RTB files](https://www.whdload.de/docs/en/need.html) in `Devs:Kickstarts`. Use an appropriate Workbench template. |
+| WHDLoad slave or matching project icon | Use the installed loader with PRELOAD, and DATA=data when present. WSA checks the slave header and copies the requested [Kickstart and RTB](https://www.whdload.de/docs/en/need.html) into the session's `Devs:Kickstarts` when available. Existing Workbench template files take precedence. |
 | WSA drive | Right-click to eject its mapping. |
 
 For a local Deluxe Paint III 7z containing SCPs, extract the three files together and open the one ending in `(Program).scp`. The tested 1989 Program dump is recognized by its digest. Enter starts DPaint from DF0 using WBStartup, with Work available. Right-click **Autoboot on Amiga** to run the disk's normal startup. Enable **Share folders with boot disks** to use Work in that mode when the booted OS supports host volumes. The supplied originals stay write-protected.
@@ -69,9 +71,9 @@ Right-click the title bar or press Alt+Space, then choose **Amiga (WSA)**. Contr
 
 | Control | Function |
 |---|---|
-| Windows mouse | Amiga port 1. Uses the Windows pointer and absolute coordinates when the guest driver is available. Classic Intuition SetPointer images can temporarily replace it. A .cur or .ani file in settings overrides the default arrow inside the client. |
+| Windows mouse | Amiga port 1. In hardware games the Windows pointer hides over the game and returns as you leave. The game draws its own arrow or highlights menu options. No capture click is needed. Intuition applications use absolute coordinates and support SetPointer images and a preferred .cur or .ani file. |
 | Raw mouse, keyboard mouse | Use relative capture for games, or arrows with Right Ctrl and Right Shift for buttons. The middle mouse button releases capture. |
-| Gamepad or numpad | Select an enumerated joystick on port 2. Numpad 4, 6, 8, 2 move and 0 or 5 fires. |
+| Gamepad or numpad | WSA automatically connects an available joystick or gamepad to port 2, including on hot-plug. Choose a specific device or the numpad to override this for the session. With no pad, use numpad 4, 6, 8, 2 to move and 0 or 5 to fire. |
 | Insert, Home, Page Down | Left Amiga, Right Amiga and Help. Optionally map F9/F10 to the two Amiga keys. Ctrl+letter activates an unambiguous matching native menu shortcut. |
 | Use Windows display scale | Follow this monitor's DPI. Start at 2× for 100%, 3× for 125–150% and 4× for 175–200%. The result rounds up to whole pixels and shrinks if needed to fit the work area. |
 | Integer scale fit to screen | Take the largest whole-pixel step that fits the active guest client plus native frame and menus inside the current monitor's work area, up to 21×. |
