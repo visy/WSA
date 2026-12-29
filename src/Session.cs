@@ -16,6 +16,7 @@ internal sealed class Session
     internal string Startup => Path.Combine(Boot, "S", "Startup-Sequence");
     internal string Title { get; }
     internal ProcessStartInfo Start { get; }
+    internal BootCache? Checkpoint { get; }
     readonly List<string> lines = [];
     readonly Settings settings;
     string? bootstrap;
@@ -39,11 +40,12 @@ internal sealed class Session
         if (!boot && !Media.IsProgram(file)) throw new InvalidDataException("No executable Amiga HUNK_CODE was found.");
         if (boot && (!Media.IsDisk(file) || new FileInfo(file).Length < 1024))
             throw new InvalidDataException("Boot expects an ADF, SCP, HDF or RDB disk image.");
-        Title = diskTool ?? (boot ? Path.GetFileNameWithoutExtension(file) : Path.GetFileName(file));
+        Title = diskTool == "DPaint" ? "Deluxe Paint III" : Titles.FromPath(file);
         Root = Directory.CreateDirectory(Path.Combine(dataRoot, "Sessions", Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            Hardware(model, boot, file, firmware ?? Path.Combine(Settings.InstallDir, "firmware"), diskTool!=null);
+            firmware ??= Path.Combine(Settings.InstallDir, "firmware");
+            Hardware(model, boot, file, firmware, diskTool!=null);
             if (boot)
             {
                 BootDisk(file, disks);
@@ -51,7 +53,6 @@ internal sealed class Session
                 if (settings.ShareWithDisks || diskTool!=null) SharedDrives(mounted);
             }
             else ProgramDisk(file, icon, mounted, dataRoot);
-            File.WriteAllLines(Config, lines, new UTF8Encoding(false));
             // reginitializeinit loads before it creates a missing INI. Supplying
             // a real WinUAE root prevents a null ini_data on a clean first start.
             File.WriteAllText(Path.Combine(Root, "session.ini"),
@@ -59,6 +60,21 @@ internal sealed class Session
             Start = new ProcessStartInfo(settings.Engine) { UseShellExecute = false, WorkingDirectory = Root };
             foreach (var arg in new[] { "-ini", Path.Combine(Root,"session.ini"), "-nobootlog", "-f", Config, "-G" })
                 Start.ArgumentList.Add(arg);
+            foreach (string key in new[]{"WSA_BOOT_SAVE","WSA_BOOT_READY","WSA_BOOT_LOAD","WSA_BOOT_FAILED","WSA_WARP_APP","WSA_WARP_DISK","WSA_FLUX_TOOL","WSA_TEST_UNGATED"})
+                Start.Environment.Remove(key);
+            if (diskTool!=null) Start.Environment["WSA_FLUX_TOOL"]="1";
+            if (settings.QuickBoot && !boot && string.IsNullOrWhiteSpace(settings.SystemDrawer))
+                Start.Environment["WSA_WARP_APP"]="1";
+            if (settings.QuickBoot && boot && TurboBootDisk(file))
+                Start.Environment["WSA_WARP_DISK"]="1";
+            if (settings.QuickBoot && bootstrap != null && model != Model.Accelerated &&
+                !Root.Contains('%') && (!boot || (Media.IsFloppy(file) &&
+                new[]{file}.Concat(disks ?? []).All(f=>Media.Extension(f)==".adf" && new FileInfo(f).Length==901120))))
+            {
+                Checkpoint=BootCache.Prepare(dataRoot,this,firmware,lines);
+                if (Checkpoint?.Restoring==true) Add("statefile",Start.Environment["WSA_BOOT_LOAD"]!);
+            }
+            File.WriteAllLines(Config, lines, new UTF8Encoding(false));
             Start.Environment["WSA_COMPOSE"] = settings.Compose ? "1" : "0";
             Start.Environment["WSA_INTUITION"] = settings.Menus ? "1" : "0";
             Start.Environment["WSA_CURSOR"] = "1";
@@ -70,8 +86,10 @@ internal sealed class Session
                     throw new IOException("Choose a Windows cursor file.");
                 Start.Environment["WSA_CURSOR_FILE"] = settings.CursorFile;
             }
-            Start.Environment["WSA_APP_ID"] = "WSA.Amiga.P" +
+            string appId = "WSA.Amiga.P" +
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.ToUpperInvariant())))[..20];
+            Start.Environment["WSA_APP_ID"] = appId;
+            WindowScale.Configure(dataRoot,Start,appId,settings.FitByDefault);
         }
         catch
         {
@@ -107,6 +125,9 @@ internal sealed class Session
         return p.Contains(',') ? "\"" + p + "\"" : p;
     }
 
+    bool TurboBootDisk(string file) => settings.TurboFloppy && Media.Extension(file)==".adf" &&
+        new FileInfo(file).Length==901120 && bootstrap!=null;
+
     void Hardware(Model model, bool boot, string file, string firmware, bool diskTool)
     {
         bool aga = model != Model.Ocs, accel = model == Model.Accelerated;
@@ -138,7 +159,11 @@ internal sealed class Session
             "sana2=false", "uaeserial=false", "win32.networking=false", "win32.exec_before=", "win32.exec_after=",
             "filesys_no_fsdb=true", "win32.filesystem_mangle_reserved_names=true", "input.keyboard_type=amiga",
             "cpu_reset_pause=false", settings.QuickBoot ? "warpboot=true" : "warpboot=false",
-            diskTool ? "warpboot_delay=2650" : boot ? "warpboot_delay=20" : "warpboot_delay=80",
+            // WinUAE's zero selects direct DMA for standard ADF tracks.
+            // Non-standard images still use the drive's normal bit timing.
+            settings.TurboFloppy ? "floppy_speed=0" : "floppy_speed=100",
+            diskTool ? "warpboot_delay=2650" : boot ? (TurboBootDisk(file) ? "warpboot_delay=160" : "warpboot_delay=20") :
+                string.IsNullOrWhiteSpace(settings.SystemDrawer) ? "warpboot_delay=420" : "warpboot_delay=80",
             "gfx_api=direct3d11", "gfx_fullscreen_amiga=false", "gfx_fullscreen_picasso=false",
             "gfx_width_windowed=752", "gfx_height_windowed=576", "gfx_resolution=hires", "gfx_linemode=double",
             "gfx_filter_bilinear=false", "gfx_filter_autoscale=integer_auto", "gfx_framerate=1", "show_leds=false", "show_leds_rtg=false",

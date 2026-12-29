@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <cstdio>
 #include <initializer_list>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 #define CHECK(call) do { HRESULT r = (call); if (FAILED(r)) { \
@@ -37,11 +38,60 @@ static HRESULT paint(ID3D11Device* gpu, ID3D11DeviceContext* ctx,
     return pixel == 0xffff0000 ? chain->Present(0, 0) : E_UNEXPECTED;
 }
 
+static HRESULT checkProbe(ID3D11Device* gpu, ID3D11DeviceContext* ctx,
+                          IDXGISwapChain1* chain, UINT w, UINT h) {
+    std::vector<DWORD> pixels(w*h);
+    D3D11_MAPPED_SUBRESOURCE sample{pixels.data(), w*4, 0};
+    for (DWORD flat : {0xff000000u, 0xffffffffu, 0xff0000ffu, 0xff888888u}) {
+        for (UINT y = 0; y < WsaFrameProbe::rows; ++y)
+            for (UINT x = 0; x < w; ++x)
+                pixels[w*y+x] = x < w/6 || x >= 5*w/6 ? 0 : flat ^ ((x%2) << 24);
+        if (WsaFrameProbe::content(sample, w)) return E_FAIL;
+    }
+    // A small isolated cursor amid bars must not count as a usable window.
+    for (UINT x = 300; x < 315; ++x) pixels[x] = x%2 ? 0 : 0xffffffff;
+    if (WsaFrameProbe::content(sample, w)) return E_FAIL;
+    for (UINT x = 120; x < 300; ++x) pixels[x] = x%12 < 6 ? 0 : 0xffffffff;
+    if (!WsaFrameProbe::content(sample, w)) return E_FAIL;
+
+    WsaFrameProbe probe;
+    for (int i = 0; i < 80 && !probe.ready; ++i) {
+        ComPtr<ID3D11Texture2D> back;
+        HRESULT hr = chain->GetBuffer(0, IID_PPV_ARGS(&back));
+        if (FAILED(hr)) return hr;
+        // A narrow monochrome title must be found even between sample rows.
+        for (UINT y = 0; y < h; ++y)
+            for (UINT x = 0; x < w; ++x)
+                pixels[y*w+x] = y >= 78 && y < 92 && x > 110 && x < 300 &&
+                    x%12 < 6 ? 0 : 0xffbbbbbb;
+        ctx->UpdateSubresource(back.Get(), 0, nullptr, pixels.data(), w*4, 0);
+        back.Reset();
+        bool copy = probe.begin(gpu, ctx, chain);
+        hr = chain->Present(0, 0);
+        if (FAILED(hr)) return hr;
+        // Simulate occlusion of the first few Presents.
+        if (copy) probe.pending = (i <= 6 ? DXGI_STATUS_OCCLUDED : hr) == S_OK;
+        if (i <= 7 && probe.ready) return E_UNEXPECTED;
+        Sleep(12);
+    }
+    if (!probe.ready || !probe.stopped || probe.staging || probe.begin(gpu, ctx, chain))
+        return E_FAIL;
+    WsaFrameProbe timeout;
+    timeout.deadline = 1;
+    if (timeout.begin(gpu, ctx, chain) || !timeout.stopped || timeout.ready) return E_FAIL;
+    puts("PASS: blank fields, side bars, pointer, nonblocking staging, occlusion, title and timeout");
+    return S_OK;
+}
+
 int main() {
+    SetEnvironmentVariableW(L"WSA_APP_ID", nullptr);
     SetEnvironmentVariableW(L"WSA_COMPOSE", L"10");
-    if (WsaComposition::requested()) return 1;
+    if (WsaComposition::requested() || WsaFrameProbe::requested()) return 1;
+    SetEnvironmentVariableW(L"WSA_APP_ID", L"WSA.Amiga.Probe");
+    if (!WsaFrameProbe::requested()) return 1;
+    SetEnvironmentVariableW(L"WSA_APP_ID", nullptr);
     SetEnvironmentVariableW(L"WSA_COMPOSE", L"1");
-    if (!WsaComposition::requested()) return 1;
+    if (!WsaComposition::requested() || !WsaFrameProbe::requested()) return 1;
     HWND window = CreateWindowExW(0, L"STATIC", L"WSA graphics check", WS_POPUP,
         0, 0, 640, 512, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!window) return 1;
@@ -80,6 +130,7 @@ int main() {
         if (!composition.active() || d.Flags || d.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
             return 1;
         CHECK(paint(gpu.Get(), ctx.Get(), chain, 640, 512));
+        if (!pass) CHECK(checkProbe(gpu.Get(), ctx.Get(), chain, 640, 512));
         WsaComposition conflict{};
         IDXGISwapChain1* duplicate = nullptr;
         auto untouched = desc;
@@ -110,6 +161,7 @@ int main() {
     }
     retained.Reset();
     CHECK(paint(gpu.Get(), ctx.Get(), chain, 720, 576));
+    CHECK(checkProbe(gpu.Get(), ctx.Get(), chain, 720, 576));
     chain->Release();
     DestroyWindow(window);
     puts("PASS: DirectComposition, pixel readback, Present, target conflict, resize, reattach and HWND fallback");

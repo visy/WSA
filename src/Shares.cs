@@ -52,6 +52,8 @@ public static class Shares
         string install = Path.TrimEndingDirectorySeparator(Settings.InstallDir);
         string profile = Folder(Environment.SpecialFolder.UserProfile);
         bool blocked = path == drive || Within(Settings.Home, path) || Within(install, path) ||
+            Within(path,Path.Combine(Settings.Home,"BootCache")) || Within(path,Path.Combine(Settings.Home,"Sessions")) ||
+            Within(path,Path.Combine(Settings.Home,"WindowScales")) ||
             Within(profile, path) || (writable && Within(path, install)) ||
             path.Equals(Path.Combine(profile, "Downloads"), Same) ||
             Within(path, Path.Combine(drive, "System Volume Information")) ||
@@ -100,7 +102,7 @@ public static class Shares
     static IOException Failure(string path) =>
         new($"Cannot verify Windows share at {path}.", new Win32Exception(Marshal.GetLastWin32Error()));
 
-    static void CheckHandle(string path, bool directory, bool canonical)
+    internal static void CheckHandle(string path, bool directory, bool canonical)
     {
         // BACKUP_SEMANTICS permits opening directories. OPEN_REPARSE_POINT avoids
         // following a replacement link at the final path component.

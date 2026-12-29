@@ -13,7 +13,7 @@ WSA registers a per-user classic shell context-menu handler with MayChangeDefaul
 
 | Explorer selection | Action |
 |---|---|
-| m68k HUNK program, with any extension or none | Open on an OCS Amiga. A companion Workbench tool icon enables WBStartup. |
+| m68k HUNK program, with any extension or none | Open on an OCS Amiga by default. The verified ProTracker 2.3d AGA build selects the A1200. A companion Workbench tool icon enables WBStartup. |
 | ADF, flat HDF or RDB | Mount recognized AmigaDOS volumes and open them in Explorer. Right-click bootable floppies to autoboot. Shift extends the menu for manual boot and other profiles. |
 | SCP flux dump | Open a recognized tool disk or boot directly. Selecting the Program disk also loads matching Art Disk and Animation images from the same directory. |
 | LHA with a single slave, ordinary application or floppy set | Extract into a persistent local cache, select an unambiguous target and launch it. Browse ambiguous archives in Explorer. Up to four floppies are attached. |
@@ -24,7 +24,7 @@ For a local Deluxe Paint III 7z containing SCPs, extract the three files togethe
 
 ## Windows controls
 
-Right-click the window title bar or press Alt+Space, then choose **Amiga (WSA)**. Choices are per window.
+Right-click the window title bar or press Alt+Space, then choose **Amiga (WSA)**. Controls apply to this window. Scale choices also persist for the next launch of the same program or disk.
 
 | Control | Function |
 |---|---|
@@ -32,13 +32,27 @@ Right-click the window title bar or press Alt+Space, then choose **Amiga (WSA)**
 | Raw mouse, keyboard mouse | Use relative capture for games, or arrows with Right Ctrl and Right Shift for buttons. The middle mouse button releases capture. |
 | Gamepad or numpad | Select an enumerated joystick on port 2. Numpad 4, 6, 8, 2 move and 0 or 5 fires. |
 | Insert, Home, Page Down | Left Amiga, Right Amiga and Help. Optionally map F9/F10 to the two Amiga keys. Ctrl+letter activates an unambiguous matching native menu shortcut. |
-| 1× to 5× | Integer scaling of the 376×288 nominal low-resolution viewport. Default 2×. Intuition client dimensions follow the actual window borders. |
+| Use Windows display scale | Follow this monitor's DPI. Start at 2× for 100%, 3× for 125–150% and 4× for 175–200%. The result rounds up to whole pixels and shrinks if needed to fit the work area. |
+| Integer scale fit to screen | Take the largest whole-pixel step that fits the active guest client plus native frame and menus inside the current monitor's work area, up to 21×. |
+| 1× to 5× | Lock a fixed scale independent of Windows DPI. |
+| Turbo floppy reads | Toggle fast DMA on standard floppy images in this window. Turn it off before retrying a timing-sensitive loader. |
 | Show full Amiga screen | Restore the whole framebuffer to access another guest window, custom control or original menu. |
 | F12 | Advanced WinUAE configuration for this session. |
 
+The launcher defaults to Windows display scale. Enable **Use integer scale fit to screen for programs without a saved scale** in settings to change the default. The system menu remembers each explicit mode immediately, including Windows display scale. Preferences follow the resolved program or disk path, independently of its changing Intuition title. Moving a program to another path gives it a new preference. The small files are under `%LOCALAPPDATA%\AmigaSubsystem\WindowScales`. Fit can need a large D3D surface for a small client on a high-resolution monitor. Use a fixed factor if GPU memory is limited.
+
 A read-only Intuition snapshot supplies native titles and menus. The compositor clips the active standard window to its client rectangle using its real border fields. Its mouse coordinates stay relative to the original rendering surface. The per-launch Windows frame follows the active guest window. Secondary windows within the same machine do not have independent Windows handles. Guest-drawn gadgets, requesters and custom screens can still show Amiga artwork. Menu items without a unique keyboard command remain available via the original guest menu. Direct hardware programs may continue to draw and capture their own pointer.
 
-The D3D11 renderer presents the final WinUAE chipset raster through DirectComposition, with an ordinary HWND fallback. WinUAE still handles cycle timing, Denise, Lisa, the blitter, copper and Paula. Fast boot accelerates a fresh reset and early emulation. It avoids resuming stale file handles or memory from another program. It does not eliminate all startup or disk loading time. WSA omits WinUAE's interactive beta notice, automatic ROM scan and status bar. This remains a development build. Keep backups.
+The D3D11 renderer presents the final WinUAE chipset raster through DirectComposition, with an ordinary HWND fallback. WinUAE handles cycle timing, Denise, Lisa, the blitter, Copper and Paula. WSA keeps the Windows frame hidden while the initial image is blank. It samples a small set of scanlines and shows the window after 12 seconds (25 for a recognized flux-disk tool) even if a very sparse picture went undetected. The frame follows the active video area when a standard Intuition client is unavailable. The title comes from the active window or screen. Fallback captions omit common disk, release and year tags. A year that belongs to a title can also be removed. The original filenames stay intact.
+
+## Boot and drive timing
+
+- **Fast boot** starts the machine in warp mode. On an application launch with the built-in system, warp ends when the guest starts opening files on `App:`. For standard turbo ADF launches using WSA firmware, the first completed floppy transfer ends boot warp. Other configurations use bounded startup delays. Disable Fast boot to diagnose a startup problem.
+- The first successful run of a supported profile writes a private checkpoint under `%LOCALAPPDATA%\AmigaSubsystem\BootCache`. Later launches copy it into a fresh session. The checkpoint contains RAM, CPU and device state after Zorro configuration, before the filesystem resident starts or floppy DMA begins. It omits host mounts, floppy paths, buffered tracks, screenshots, configuration and logs. A fresh launch binds its own folders and media.
+- Checkpoints require the included WSA ROM pair, the patched engine and the OCS 68000 or AGA 68020 profile. They cover program launches and standard 880 KiB ADF sets. Custom ROMs, 68060, SCP flux and hardfile boots use a fresh reset. Incompatible, missing or corrupt checkpoints are skipped. The cache is disposable. Close the guests before clearing it.
+- **Turbo floppy reads** defaults to on. The emulator transfers supported standard ADF tracks directly into chip RAM and still delivers the guest completion interrupt. The setting is independent of Fast boot. Custom track formats and flux images retain their own drive timing. Hardfiles and shared drawers use host I/O. Decoding, decompression, execution and software-controlled waits can still take time.
+
+WSA omits WinUAE's interactive beta notice, automatic ROM scan and status bar. This remains a development build. Keep backups.
 
 ## Files and trust
 

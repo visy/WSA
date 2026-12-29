@@ -109,6 +109,15 @@ internal static class Archives
         bool boot = (flags < 0 && verb.StartsWith("boot", StringComparison.Ordinal)) ||
                     (Media.IsDisk(file) && !Media.IsProgram(file));
         var model = Choose(verb, file, tag, flags);
+        // Detron's AGA build of 2.3d reaches its screen under the A1200
+        // profile. Match only that build. An explicit OCS choice wins.
+        if (!boot && verb=="open" && new FileInfo(file).Length==199120)
+        {
+            using var tracker=File.OpenRead(file);
+            if (Convert.ToHexString(SHA256.HashData(tracker))==
+                "6CF603B8D684C943A393175B2BA6D5530D7221C0CA04C63C61B8388E09372323")
+                model=Model.Aga;
+        }
         string? tool = null;
         // A program disk can boot to Workbench without opening the actual tool.
         // Identify the verified release by contents, never by a supplied guest

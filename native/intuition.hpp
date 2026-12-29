@@ -1,5 +1,5 @@
 // Read-only snapshot of classic, 2-byte-aligned, big-endian Intuition data.
-// Public layouts: exec/{execbase,libraries}.i, intuition/{intuitionbase,intuition}.i
+// Public layouts: exec/{execbase,libraries}.i, intuition/{intuitionbase,intuition,screens}.i
 // https://d0.se/include/intuition/intuition.i
 #pragma once
 #include <cstdint>
@@ -93,6 +93,26 @@ inline bool dispatch(const Snapshot& displayed, const Snapshot& now, unsigned id
 
 struct Invalid {};
 
+inline bool genericTitle(const std::wstring& title) {
+    std::wstring lower = title;
+    for (auto& c : lower) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+    // Keep application names such as AROSPaint. Workbench often appends
+    // version and memory counters, which can change continuously.
+    for (const auto* shell : {L"aros", L"workbench", L"workbook", L"amiga workbench"}) {
+        std::wstring prefix = shell;
+        if (lower == prefix) return true;
+        if (!lower.starts_with(prefix)) continue;
+        auto rest = lower.substr(prefix.size());
+        if (rest.starts_with(L" -") || rest.starts_with(L":") || rest.starts_with(L" (") ||
+            rest.starts_with(L" [") || rest.starts_with(L" screen") || rest.starts_with(L" desktop") ||
+            rest.starts_with(L" workbench") || rest.starts_with(L" workbook") ||
+            rest.starts_with(L" public screen") ||
+            (rest.size() > 1 && rest[0] == L' ' && rest[1] >= L'0' && rest[1] <= L'9'))
+            return true;
+    }
+    return false;
+}
+
 template<class Memory>
 class Reader {
     const Memory& memory;
@@ -126,6 +146,15 @@ class Reader {
             if (c != ' ' || !result.empty()) result += wchar_t(c);
         }
         throw Invalid{};
+    }
+    std::wstring captionText(Address p) const {
+        try {
+            auto value = text(p, 160);
+            if (!genericTitle(value)) return value;
+        } catch (const Invalid&) {
+            // A stale title pointer must not hide a valid menu.
+        }
+        return {};
     }
     Address active() const {
         if (!memory.valid(4, 4, false)) return 0;
@@ -202,7 +231,14 @@ public:
             Address w = active();
             if (!w) return result;
             result.window = w;
-            result.title = text(ptr(w+32), 160);
+            result.title = captionText(ptr(w+32));
+            if (result.title.empty()) {
+                // active() has already matched WScreen to the front screen.
+                // The public Screen.Title APTR follows sc_Flags at byte 22.
+                Address screen = ptr(w+46);
+                if (screen <= UINT32_MAX-26 && memory.valid(screen, 26, false))
+                    result.title = captionText(ptr(screen+22));
+            }
             // A requester blocks interaction. RMBTRAP windows own the right
             // button and frequently implement a private command protocol.
             if (word(w+44) || (ptr(w+24) & 0x10000)) return result;

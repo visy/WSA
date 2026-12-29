@@ -30,7 +30,7 @@ static Shape sample(const Memory& m, std::uint32_t window, int scale, const uae_
     Shape s{};
     s.width = w;
     s.height = h;
-    s.scale = scale >= 1 && scale <= 5 ? scale : 2;
+    s.scale = scale >= 1 && scale <= wsa_scale::limit ? scale : 2;
     int x = -std::int8_t(byteAt(80)), y = -std::int8_t(byteAt(81));
     s.x = x >= 0 && x < w ? x : 0;
     s.y = y >= 0 && y < h ? y : 0;
@@ -68,12 +68,12 @@ static HCURSOR create(const Shape& s) {
     HCURSOR result = nullptr;
     if (visible) {
         // A 1-bit mask is still required for a 32-bit alpha cursor.
-        BYTE empty[10*320]{};
+        std::vector<BYTE> empty(((w+15)/16)*2*h, 0);
         ICONINFO ii{};
         ii.xHotspot = s.x*s.scale;
         ii.yHotspot = s.y*s.scale;
         ii.hbmColor = image;
-        ii.hbmMask = CreateBitmap(w, h, 1, 1, empty);
+        ii.hbmMask = CreateBitmap(w, h, 1, 1, empty.data());
         if (ii.hbmMask) {
             result = CreateIconIndirect(&ii);
             DeleteObject(ii.hbmMask);

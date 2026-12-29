@@ -6,6 +6,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <dcomp.h>
+#include <atomic>
 
 struct WsaComposition {
     HMODULE library;
@@ -98,5 +99,118 @@ struct WsaComposition {
         chain = replacement;
         desc = original;
         return S_FALSE; // Indicates successful migration to ordinary DXGI.
+    }
+};
+
+// Main display only. All GPU work stays on WinUAE's presentation thread.
+// The UI thread reads the one-way latch. Never read a write-mapped texture.
+struct WsaFrameProbe {
+    static constexpr UINT rows = 16;
+    std::atomic_bool ready{false};
+    ID3D11Texture2D* staging = nullptr;
+    ULONGLONG deadline = 0, next = 0;
+    UINT width = 0, phase = 0;
+    bool pending = false, stopped = false;
+
+    static bool requested() {
+        return WsaComposition::requested() || GetEnvironmentVariableW(L"WSA_APP_ID", nullptr, 0) > 1;
+    }
+
+    void release() {
+        if (staging) staging->Release();
+        staging = nullptr;
+        pending = false;
+    }
+
+    static bool content(const D3D11_MAPPED_SUBRESOURCE& map, UINT w) {
+        if (!map.pData || w < 128 || w > 8192 || map.RowPitch < 4*w) return false;
+        // Ignore alpha, dim noise, side bars, and flat fields of any colour.
+        // A title or a line of monochrome text is enough. An isolated pointer
+        // or the two sides of a plain letterboxed rectangle are insufficient.
+        const UINT step = w / 256 + 1;
+        for (UINT y = 0; y < rows; ++y) {
+            const auto* row = static_cast<const BYTE*>(map.pData) + y*map.RowPitch;
+            UINT edges = 0, second = 0, previous = 0;
+            for (UINT x = w/12 + step; x < w - w/12; x += step) {
+                const BYTE* a = row + 4*(x-step);
+                const BYTE* b = row + 4*x;
+                bool edge = false;
+                for (int c = 0; c < 3; ++c)
+                    if (a[c]+20 < b[c] || b[c]+20 < a[c]) edge = true;
+                if (!edge) continue;
+                ++edges;
+                if (edges == 2) second = x;
+                // Disregard the outermost two transitions (possible bars).
+                if (edges >= 4 && previous-second >= w/12) return true;
+                previous = x;
+            }
+        }
+        return false;
+    }
+
+    // Called just before Present. Read last time's accepted frame without a
+    // GPU wait. Copy only 16 scanlines from the next candidate, at most 25 Hz.
+    bool begin(ID3D11Device* gpu, ID3D11DeviceContext* ctx, IDXGISwapChain1* chain) {
+        if (stopped) return false;
+        const auto now = GetTickCount64();
+        if (!deadline) deadline = now +
+            (GetEnvironmentVariableW(L"WSA_FLUX_TOOL",nullptr,0) ? 25000 : 12000);
+        if (now >= deadline) {
+            release();
+            stopped = true;
+            return false;
+        }
+        if (pending) {
+            D3D11_MAPPED_SUBRESOURCE map{};
+            HRESULT hr = ctx->Map(staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+            if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return false;
+            pending = false;
+            if (SUCCEEDED(hr)) {
+                bool active = content(map, width);
+                ctx->Unmap(staging, 0);
+                if (active) {
+                    release();
+                    stopped = true;
+                    ready.store(true, std::memory_order_release);
+                    return false;
+                }
+            } else {
+                release();
+            }
+        }
+        if (now < next) return false;
+        next = now + 40;
+        ID3D11Texture2D* back = nullptr;
+        if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+        D3D11_TEXTURE2D_DESC d{};
+        back->GetDesc(&d);
+        if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM || d.SampleDesc.Count != 1 ||
+            d.Width < 128 || d.Width > 8192 || d.Height < 64 || d.Height > 8192) {
+            back->Release();
+            return false;
+        }
+        if (width != d.Width) release();
+        if (!staging) {
+            D3D11_TEXTURE2D_DESC copy{};
+            copy.Width = width = d.Width;
+            copy.Height = rows;
+            copy.MipLevels = copy.ArraySize = copy.SampleDesc.Count = 1;
+            copy.Format = d.Format;
+            copy.Usage = D3D11_USAGE_STAGING;
+            copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(gpu->CreateTexture2D(&copy, nullptr, &staging))) {
+                back->Release();
+                return false;
+            }
+        }
+        // Vary the row positions to catch narrow text and controls.
+        for (UINT i = 0; i < rows; ++i) {
+            UINT y = d.Height * (4*i + phase + 1) / (4*rows + 1);
+            D3D11_BOX strip{0, y, 0, width, y+1, 1};
+            ctx->CopySubresourceRegion(staging, 0, 0, i, 0, back, 0, &strip);
+        }
+        phase = (phase+1) % 4;
+        back->Release();
+        return true;
     }
 };

@@ -2,12 +2,13 @@
 // from the guest's own Intuition bar and apply them on the frame thread.
 #pragma once
 #include <string>
+#include "scale.hpp"
 
 namespace wsa_controls {
 constexpr UINT windowsMouse = 0xb000, keyboardMouse = 0xb010, rawMouse = 0xb020;
-constexpr UINT keypad = 0xb030, fullView = 0xb040, functionKeys = 0xb050;
+constexpr UINT keypad = 0xb030, fullView = 0xb040, functionKeys = 0xb050, floppyTurbo = 0xb060;
+constexpr UINT scaleDpi = 0xb070, scaleFit = 0xb080;
 constexpr UINT scaleBase = 0xb100, padBase = 0xb200;
-constexpr int width = 376, height = 288;
 constexpr const wchar_t* fullProperty = L"WSA.FullScreenView";
 
 struct State {
@@ -19,12 +20,7 @@ struct State {
 static State state;
 static bool full = false, functionMode = false;
 
-static int scale() {
-    auto& size = changed_prefs.gfx_monitor[0].gfx_size_win;
-    const int factor = size.width / width;
-    return factor >= 1 && factor <= 5 && size.width == factor * width &&
-        size.height == factor * height ? factor : 0;
-}
+static int scale() { return wsa_scale::current(); }
 
 static int windowsMouseIndex() {
     const int count = inputdevice_get_device_total(IDTYPE_MOUSE);
@@ -74,13 +70,21 @@ static void populate() {
         item(id && name ? padBase + 16*i : 0, label.c_str(), port1 == JSEM_JOYS + i);
     }
     separator();
-    item(0, L"Window scale");
+    item(0, L"Window scale  \u00b7  remembered for this program");
+    auto automatic = [&](UINT id, const wchar_t* name, int preference) {
+        std::wstring label=name;
+        if (wsa_scale::mode==preference && wsa_scale::current()>0)
+            label+=L"  (" + std::to_wstring(wsa_scale::current()) + L"\u00d7)";
+        item(id,label.c_str(),wsa_scale::mode==preference);
+    };
+    automatic(scaleDpi,L"Use Windows &display scale",wsa_scale::dpiMode);
+    automatic(scaleFit,L"&Integer scale fit to screen",wsa_scale::fitMode);
     for (int i = 1; i <= 5; ++i) {
-        auto label = L"&" + std::to_wstring(i) + L"\u00d7  \u00b7  " +
-            std::to_wstring(i*width) + L" \u00d7 " + std::to_wstring(i*height);
-        item(scaleBase + i*16, label.c_str(), scale() == i);
+        auto label = L"&" + std::to_wstring(i) + L"\u00d7";
+        item(scaleBase + i*16, label.c_str(), wsa_scale::mode == i);
     }
     separator();
+    item(floppyTurbo, L"&Turbo floppy reads", changed_prefs.floppy_speed == 0);
     item(fullView, L"Show &full Amiga screen", GetPropW(state.owner, fullProperty) != nullptr);
     separator();
     item(0, L"Insert / Home  \u00b7  Left / Right Amiga");
@@ -103,7 +107,7 @@ static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DefWindowProcW(hwnd, msg, wp, lp);
             return true;
         }
-        if ((id >= windowsMouse && id <= functionKeys) ||
+        if ((id >= windowsMouse && id <= scaleFit) ||
             (id > scaleBase && id <= scaleBase + 5*16) ||
             (id >= padBase && id < padBase + 16*MAX_INPUT_DEVICES)) {
             state.pending = id;
@@ -114,6 +118,11 @@ static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static void apply(UINT id) {
+    if (id == floppyTurbo) {
+        changed_prefs.floppy_speed = changed_prefs.floppy_speed == 0 ? 100 : 0;
+        set_config_changed();
+        return;
+    }
     if (id == functionKeys) {
         functionMode = !functionMode;
         return;
@@ -124,13 +133,9 @@ static void apply(UINT id) {
         else RemovePropW(state.owner, fullProperty);
         return;
     }
-    if (id > scaleBase && id <= scaleBase + 5*16) {
-        const int factor = (id - scaleBase) / 16;
-        if (IsZoomed(state.owner)) ShowWindow(state.owner, SW_RESTORE);
-        auto& size = changed_prefs.gfx_monitor[0].gfx_size_win;
-        size.width = factor * width;
-        size.height = factor * height;
-        set_config_changed();
+    if (id==scaleDpi || id==scaleFit || (id > scaleBase && id <= scaleBase + 5*16)) {
+        wsa_scale::choose(state.owner, id==scaleFit ? wsa_scale::fitMode :
+            id==scaleDpi ? wsa_scale::dpiMode : int(id-scaleBase)/16);
         return;
     }
     int port = 0;

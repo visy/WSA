@@ -21,3 +21,6 @@ __pycache__/
 *.scp
 *.7z
 *.bundle
+*.uss
+*.boot
+*.scale

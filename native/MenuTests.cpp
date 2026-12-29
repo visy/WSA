@@ -24,6 +24,7 @@ struct Prefs {
     wchar_t config_window_title[16] = L"TestApp";
     struct { struct { int width = 752, height = 576; } gfx_size_win; } gfx_monitor[1];
     struct { struct { int id = 0, mode = 0; } jd[1]; } jports[2];
+    int floppy_speed = 0;
     int input_mouse_untrap = 1, input_tablet = 1;
 } currprefs, changed_prefs;
 constexpr int MAX_INPUT_DEVICES = 20, IDTYPE_JOYSTICK = 0, IDTYPE_MOUSE = 1;
@@ -32,6 +33,7 @@ constexpr int JSEM_MODE_MOUSE = 2, JSEM_MODE_JOYSTICK = 3;
 constexpr int MOUSEUNTRAP_MAGIC = 1, TABLET_MOUSEHACK = 1, TABLET_OFF = 0;
 int focus = 1, mouseactive, updates, acquired, validated = -1;
 bool wsa_portable() { return true; }
+int getdpiforwindow(HWND) { return 96; }
 void setmouseactive(int, int active) { mouseactive = active; }
 void set_config_changed() { ++updates; }
 std::vector<std::wstring> pads;
@@ -177,6 +179,21 @@ int main() {
     fixture(); put(lib+52,0x803); CHECK(!readGuest().window);
     fixture(); put(menu+14,0x30000); CHECK(readGuest().menus.empty());
     fixture(); std::memset(mem+0xffff,'A',161); CHECK(readGuest().title.empty());
+    fixture(); put(0xa00+22,0x20201); str(0x20201,"  Paint Studio  ");
+    CHECK(readGuest().title == L"Hello"); // Window wins over screen.
+    put(win+32,0); CHECK(readGuest().title == L"Paint Studio");
+    put(win+32,0x30000); CHECK(readGuest().title == L"Paint Studio");
+    put(win+32,0xffff);
+    for (auto shell : {" ARoS ", "Workbench", "WorkBook", "AROS Workbench", "Workbench 3.1",
+                       "Workbench Screen", "Workbench - 123456 bytes free"}) {
+        str(0xffff,shell); CHECK(readGuest().title == L"Paint Studio");
+    }
+    str(0xffff,"AROSPaint"); CHECK(readGuest().title == L"AROSPaint");
+    str(0xffff,"   "); str(0x20201,"AROS Desktop"); CHECK(readGuest().title.empty());
+    put(0xa00+22,0xfffffff0); CHECK(readGuest().title.empty() && !readGuest().menus.empty());
+    put(0xa00+22,0x30000); CHECK(readGuest().title.empty());
+    put(0xa00+22,0x20201); std::memset(mem+0x20201,'Z',161); CHECK(readGuest().title.empty());
+    CHECK(caption(L"",L"TestApp") == L"TestApp" && caption(L"",L"") == L"Amiga");
     fixture(); put(menu+18,0x1fff0); CHECK(readGuest().menus.empty());
 
     fixture();
@@ -198,7 +215,14 @@ int main() {
     CHECK(initial.bottom == withMenu.bottom);
     wchar_t text[128]{};
     GetWindowTextW(h,text,128);
-    CHECK(std::wstring(text) == L"Hello \u2014 TestApp");
+    CHECK(std::wstring(text) == L"Hello");
+    put(win+32,0); put(0xa00+22,0x20201); str(0x20201,"Canvas");
+    state.next = 0; poll(&monitor);
+    GetWindowTextW(h,text,128); CHECK(std::wstring(text) == L"Canvas");
+    str(0x20201,"Workbook");
+    state.next = 0; poll(&monitor);
+    GetWindowTextW(h,text,128); CHECK(std::wstring(text) == L"TestApp");
+    fixture(); state.next = 0; poll(&monitor);
     HMENU bar = GetMenu(h), file = GetSubMenu(bar,0);
     GetMenuStringW(bar,0,text,128,MF_BYPOSITION);
     CHECK(std::wstring(text) == L"File && Edit");
@@ -225,6 +249,18 @@ int main() {
     active = nullptr;
 
     namespace controls = wsa_controls;
+    using wsa_scale::factor;
+    CHECK(factor(0,96,1920,1032,640,512,2)==2);
+    CHECK(factor(0,120,1920,1032,640,512,2)==3);
+    CHECK(factor(0,144,1920,1032,640,512,2)==3);
+    CHECK(factor(0,192,3840,2050,640,512,2)==4);
+    CHECK(factor(0,192,1366,700,640,512,2)==2);
+    CHECK(factor(-1,192,1920,1000,640,512,2)==3);
+    CHECK(factor(-1,144,1920,1000,252,194,2)==10);
+    CHECK(factor(-1,96,1920,1000,378,291,3)==10);
+    CHECK(factor(5,96,800,600,640,512,2)==5);
+    SetEnvironmentVariableW(L"WSA_SCALE_PATH",nullptr);
+    wsa_scale::mode = 2;
     controls::poll(&monitor);
     HMENU system = GetSystemMenu(h,FALSE);
     HMENU options = GetSubMenu(system,0);
@@ -247,6 +283,14 @@ int main() {
         CHECK(wsa_native_scale() == i && updates == i);
         CHECK(GetMenuState(options,controls::scaleBase+i*16,MF_BYCOMMAND) & MF_CHECKED);
     }
+    select(controls::scaleFit);
+    CHECK(GetMenuState(options,controls::scaleFit,MF_BYCOMMAND) & MF_CHECKED);
+    select(controls::scaleDpi);
+    CHECK(GetMenuState(options,controls::scaleDpi,MF_BYCOMMAND) & MF_CHECKED);
+    select(controls::floppyTurbo);
+    CHECK(changed_prefs.floppy_speed == 100 && !(GetMenuState(options,controls::floppyTurbo,MF_BYCOMMAND) & MF_CHECKED));
+    select(controls::floppyTurbo);
+    CHECK(changed_prefs.floppy_speed == 0 && (GetMenuState(options,controls::floppyTurbo,MF_BYCOMMAND) & MF_CHECKED));
     select(controls::windowsMouse);
     CHECK(validated == 0 && acquired == 1 && currprefs.jports[0].jd[0].id == JSEM_MICE+1);
     CHECK(currprefs.input_tablet == TABLET_MOUSEHACK);

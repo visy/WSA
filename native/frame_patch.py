@@ -1,4 +1,4 @@
-"""Clip only the active standard Intuition window on WSA sessions."""
+"""Defer WSA's first reveal, then clip to an Intuition client or active raster."""
 from pathlib import Path
 import sys
 from patch import insert
@@ -14,6 +14,19 @@ text = insert(text, 'if (canstretch(mon)) {\n\t\t\t\t\tint w = mon->mainwin_rect
                     'if (canstretch(mon) && !GetPropW(hWnd, wsa_frame::prop)) {\n\t\t\t\t\tint w = mon->mainwin_rect')
 host.write_bytes(text.encode('utf-8'))
 (win/'wsa_frame.hpp').write_bytes(Path(__file__).with_name('frame.hpp').read_bytes())
+
+gfx = win/'win32gfx.cpp'
+code = gfx.read_text(encoding="utf-8")
+anchor = 'ShowWindow(mon->hMainWnd, firstwindow ? (currprefs.win32_start_minimized ? SW_SHOWMINIMIZED : SW_SHOWDEFAULT) : SW_SHOWNORMAL);'
+code = insert(code, anchor, '''{
+                    extern void wsa_show_main(HWND, int);
+                    ''' + anchor.replace('ShowWindow(', 'wsa_show_main(') + '''
+                }''')
+# The renderer can be considerably larger than the monitor when fitting
+# an Intuition client. Keep its clipped parent intact across swap-chain changes.
+anchor = "xSetWindowPos(mon->hMainWnd, HWND_TOP, x, y, w + mon->window_extra_width, h + mon->window_extra_height,"
+code = insert(code, anchor, 'if (!GetPropW(mon->hMainWnd,L"WSA.ClientClip"))\n                    ' + anchor)
+gfx.write_bytes(code.encode("utf-8"))
 
 # Reading these cached bounds avoids a second call to get_custom_limits,
 # whose field detection updates on each call.

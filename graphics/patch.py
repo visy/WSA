@@ -25,6 +25,24 @@ def change(old, new):
 change('#include <D3Dcompiler.h>', '#include <D3Dcompiler.h>\n#include "wsa_dcomp.h"')
 change('\tIDXGISwapChain1 *m_swapChain;', '\tIDXGISwapChain1 *m_swapChain;\n\tWsaComposition wsa;')
 
+# Check only the main display. Preserve Present's real result before WinUAE
+# normalizes DXGI_ERROR_WAS_STILL_DRAWING for turbo mode.
+anchor = 'static struct d3d11struct d3d11data[MAX_AMIGAMONITORS];'
+change(anchor, anchor + '''
+static WsaFrameProbe wsa_frame_probe;
+bool wsa_frame_ready()
+{
+    return wsa_frame_probe.ready.load(std::memory_order_acquire);
+}''')
+anchor = '\thr = d3d->m_swapChain->Present(syncinterval, presentFlags);'
+change(anchor, '''    static const bool wsaProbeEnabled = WsaFrameProbe::requested();
+    bool wsaSample = wsaProbeEnabled && !d3d->num && !wsa_frame_probe.stopped &&
+        wsa_frame_probe.begin(d3d->m_device, d3d->m_deviceContext, d3d->m_swapChain);
+''' + anchor + '''
+    if (wsaSample) wsa_frame_probe.pending = hr == S_OK;''')
+anchor = 'static void freed3d(struct d3d11struct *d3d)\n{'
+change(anchor, anchor + '\n    if (!d3d->num) wsa_frame_probe.release();')
+
 hwnd = next(line for line in text.splitlines() if 'result = factory2->CreateSwapChainForHwnd(' in line)
 change(hwnd, r'''	result = E_NOTIMPL;
 	if (!ad->picasso_on && !d3d->hdr && isfs(d3d) == 0 && WsaComposition::requested()) {

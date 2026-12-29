@@ -16,6 +16,7 @@ static void Reject(Action action)
 
 string repo = Directory.GetCurrentDirectory();
 string root = Path.Combine(repo, "work","check-"+Guid.NewGuid().ToString("N")[..8], "AmigaSubsystem");
+if (args.Contains("--window") && args.Contains("--reuse")) root=Path.Combine(repo,"work","check-"+Guid.Parse(args[Array.IndexOf(args,"--reuse")+1]).ToString("N"), "AmigaSubsystem");
 string firmware = Path.Combine(repo, "work","firmware");
 string sample = Path.Combine(repo,"work","demo","FirstLight.adf");
 string guest = Path.Combine(firmware,"WSAProbe");
@@ -28,23 +29,27 @@ if (args.Contains("--live"))
     string engine = Path.GetFullPath(args[Array.IndexOf(args,"--live")+1]);
     Require(File.Exists(engine) && File.Exists(guest),"Missing engine or firmware");
     int failures = 0;
-    async Task Test(Model model)
+    async Task Test(Model model, bool resume=false)
     {
-        string share = Directory.CreateDirectory(Path.Combine(root,"ReadOnly",model.ToString())).FullName;
-        File.Copy(guest,Path.Combine(share,"WSAProbe"));
-        var opt = settings with { Engine = engine, ReadOnlyShare = share };
+        string phase = resume ? "Restored" : "First";
+        string share = Directory.CreateDirectory(Path.Combine(root,phase,"ReadOnly",model.ToString())).FullName;
+        File.Copy(guest,Path.Combine(share,phase));
+        var opt = settings with { Engine = engine, ReadOnlyShare = share, Exchange=Path.Combine(settings.Exchange,phase) };
         var s = new Session(root,opt,guest,false,model,[],firmware);
+        if (resume) Require(s.Checkpoint?.Restoring==true,"expected compatible checkpoint");
+        if (args.Contains("--checkpoint")) s.Start.ArgumentList.Add("-logfile");
         string proof = Path.Combine(opt.Exchange,model+".txt");
         // Run the HUNK from a read-only host volume. Collect the result via
         // the actual Work: mount and prove the other volume rejects writes.
-        File.WriteAllText(s.Startup,$"FailAt 21\nAPP:WSAProbe >Windows:denied.txt\nWindows:WSAProbe >Work:{model}.txt\n",Encoding.ASCII);
+        File.WriteAllText(s.Startup,$"FailAt 21\nAPP:WSAProbe >Windows:denied.txt\nWindows:{phase} >Work:{model}.txt\n",Encoding.ASCII);
         Console.WriteLine($"{model} guest test at {s.Root}");
-        if (!args.Contains("--parallel")) s.Start.ArgumentList.Add("-logfile");
+        if (!args.Contains("--parallel") && !args.Contains("--checkpoint")) s.Start.ArgumentList.Add("-logfile");
         s.Start.ArgumentList.Add("-logflush");
         s.Start.ArgumentList.Add("-nocrashdump");
         s.Start.RedirectStandardOutput = true;
         s.Start.RedirectStandardError = true;
         s.Start.CreateNoWindow = true;
+        s.Start.Environment["WSA_TEST_UNGATED"]="1";
         using var child = Process.Start(s.Start)!;
         var stdout = child.StandardOutput.ReadToEndAsync();
         var stderr = child.StandardError.ReadToEndAsync();
@@ -65,17 +70,43 @@ if (args.Contains("--live"))
         string log = await stdout + await stderr;
         File.WriteAllText(Path.Combine(s.Root,"host.log"),log);
         passed &= child.ExitCode==0 && !File.Exists(Path.Combine(share,"denied.txt"));
-        Console.WriteLine($"{model} {clock.Elapsed.TotalSeconds:0.0}s, exit {child.ExitCode}, guest probe + RO/RW shares {(passed?"PASS":"FAIL")}");
+        if (args.Contains("--checkpoint") && model!=Model.Accelerated)
+        {
+            string logPath=Path.Combine(s.Root,"winuaelog.txt");
+            passed &= File.Exists(logPath) && File.ReadLines(logPath).Any(l=>l.Contains(resume ? "WSA boot resume" : "WSA boot capture: 1"));
+            if (resume && passed)
+                passed &= File.ReadLines(logPath).Any(l=>l.Contains("WSA CPU restored")) &&
+                          !File.ReadLines(logPath).Any(l=>l.Contains("WSA boot watchdog"));
+            s.Checkpoint?.Complete(passed);
+        }
+        Console.WriteLine($"{model} {phase} {clock.Elapsed.TotalSeconds:0.0}s, exit {child.ExitCode}, guest probe + RO/RW shares {(passed?"PASS":"FAIL")}");
         if (!passed) { Interlocked.Increment(ref failures); Console.WriteLine(log[^Math.Min(log.Length,750)..]); }
     }
     var profilesToTest = Enum.GetValues<Model>();
-    if (args.Contains("--parallel")) await Task.WhenAll(profilesToTest.Select(Test));
+    if (args.Contains("--parallel")) await Task.WhenAll(profilesToTest.Select(model=>Test(model)));
     else foreach (var m in profilesToTest) await Test(m);
+    if (args.Contains("--checkpoint") && failures==0)
+    {
+        await Task.WhenAll(Test(Model.Ocs,true),Test(Model.Aga,true));
+        // A modified cached record must never enter the emulator.
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(root,"BootCache"),"*.boot"))
+        {
+            byte[] data=File.ReadAllBytes(file);
+            data[^2] ^= 1;
+            File.WriteAllBytes(file,data);
+        }
+        var invalid=new Session(root,settings with {Engine=engine},guest,false,Model.Ocs,[],firmware);
+        Require(invalid.Checkpoint?.Restoring==false && !File.ReadAllText(invalid.Config).Contains("statefile="),"corrupt cache cold fallback");
+        invalid.Discard();
+    }
     return failures;
 }
 if (args.Contains("--scan")) Survey.Run(args[Array.IndexOf(args,"--scan")+1]);
 if (args.Contains("--drives")) Console.WriteLine(MountTests.Smoke(root));
 
+TitleTests.Run();
+WindowScaleTests.Run(root);
+FloppySpeedTests.Run(root, settings, sample, firmware);
 DiskTests.Run();
 MountTests.Run(root);
 LhaTests.Run(root);
@@ -148,12 +179,15 @@ if (args.Contains("--media"))
         d.Discard();
         Console.WriteLine("PASS  Deluxe Paint III direct launch plan and original boot option");
     }
+    string tracker=Path.Combine(staged,"pt23d","PROTRACKER_23D","PT2.3D");
+    Require(Archives.Resolve(tracker,"open",root).Model==Model.Aga &&
+            Archives.Resolve(tracker,"ocs",root).Model==Model.Ocs,"tracker compatibility and manual override");
     foreach (var relative in new[]{"hippoplayer/HippoPlayer/HiP","pt23d/PROTRACKER_23D/PT2.3D","BPaint/BPaint/Belle's Paint",
         "deminer/DeMiner/DeMiner","Gridder/CRB-GridderGame.exe","Fizzleboot/Fizzleboot/Fizzleboot.adf","Fizzleboot/Fizzleboot/Fizzleboot.exe",
         "Copperophilia/SpbCphilia.adf","Useless/Useless.exe","Boing/3d-boing/3D-Boing.exe","Battle/3DSpaceBattle","Sweeper/A_SweepDir_1.05/A_Sweeper"})
     {
         string target = Path.Combine(staged,relative);
-        Model model = relative.Split('/')[0] switch { "Battle" or "Sweeper" or "Useless" or "Boing" => Model.Aga, _ => Model.Ocs };
+        Model model = relative.Split('/')[0] switch { "Battle" or "Sweeper" or "Useless" or "Boing" or "pt23d" => Model.Aga, _ => Model.Ocs };
         var spec = new Session(root,settings,target,Media.IsDisk(target),model,[],firmware);
         Console.WriteLine($"PASS  plan {model} {relative}");
         spec.Discard();

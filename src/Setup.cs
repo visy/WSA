@@ -5,7 +5,7 @@ internal static class Setup
     internal static bool Edit(Settings initial)
     {
         using var form = new Form {
-            Text = "Windows Subsystem for Amiga", ClientSize = new Size(650, 644), AutoScroll = true,
+            Text = "Windows Subsystem for Amiga", ClientSize = new Size(650, 672), AutoScroll = true,
             BackColor = Color.FromArgb(245,247,250), StartPosition = FormStartPosition.CenterScreen,
             Font = new Font("Segoe UI", 10), MaximizeBox = false, MinimizeBox = false,
             FormBorderStyle = FormBorderStyle.FixedDialog, AutoScaleDimensions = new SizeF(96,96), AutoScaleMode = AutoScaleMode.Dpi
@@ -58,17 +58,23 @@ internal static class Setup
         var ntsc = Option("Use NTSC instead of PAL", initial.Ntsc,330,428,297);
         var menus = Option("Use Windows frames and menus", initial.Menus, 23,456,296);
         var explorer = Option("Enable Explorer integration", true,330,456,300);
-        var quick = Option("Fast boot",initial.QuickBoot,23,484,150);
+        var quick = Option("Fast boot",initial.QuickBoot,23,484,103);
+        var floppy = Option("Turbo floppy reads",initial.TurboFloppy,132,484,190);
+        using var help = new ToolTip();
+        floppy.AccessibleDescription = "Speed up standard ADF loads. Turn off for original drive timing if a game stalls.";
+        help.SetToolTip(floppy, floppy.AccessibleDescription);
         var diskShares = Option("Share folders with boot disks", initial.ShareWithDisks,330,484,300);
-        Label("Windows is optional and read only. Work is writable and shared across apps.",522);
-        Label("Save in Work to keep files. Only run software you trust.",546);
-        var open = At(new Button { Text = "Open Work" },22,589,120,34);
+        var fit = Option("Use integer scale fit to screen for programs without a saved scale",initial.FitByDefault,23,512,600);
+        help.SetToolTip(fit,"Otherwise use the monitor's Windows scale. Change a program's scale with Alt+Space, Amiga (WSA).");
+        Label("Windows is optional and read only. Work is writable and shared across apps.",550);
+        Label("Save in Work to keep files. Only run software you trust.",574);
+        var open = At(new Button { Text = "Open Work" },22,617,120,34);
         open.Click += (_,_) =>
         {
             try { Program.Explore(Shares.Check(exchange.Text,true,true)); }
             catch(Exception e) { MessageBox.Show(form, e.Message); }
         };
-        var loader = At(new Button { Text = "Install WHDLoad" },152,589,158,34);
+        var loader = At(new Button { Text = "Install WHDLoad" },152,617,158,34);
         loader.Click += async (_,_) =>
         {
             loader.Enabled=false;
@@ -80,8 +86,8 @@ internal static class Setup
             catch(Exception e) { MessageBox.Show(form,e.Message,"WHDLoad setup"); }
             finally { loader.Enabled=true; }
         };
-        var cancel = At(new Button { Text = "Cancel", DialogResult = DialogResult.Cancel },393,589,104,34);
-        var apply = At(new Button { Text = "Save", BackColor = main, ForeColor = Color.White, FlatStyle = FlatStyle.Flat },508,589,118,34);
+        var cancel = At(new Button { Text = "Cancel", DialogResult = DialogResult.Cancel },393,617,104,34);
+        var apply = At(new Button { Text = "Save", BackColor = main, ForeColor = Color.White, FlatStyle = FlatStyle.Flat },508,617,118,34);
         form.AcceptButton = apply;
         form.CancelButton = cancel;
         apply.Click += (_,_) =>
@@ -98,7 +104,8 @@ internal static class Setup
                     throw new IOException("Choose a dedicated Work folder.");
                 Shares.Check(Value(exchange), true, true);
                 if (Value(share) != "") Shares.Check(Value(share), false);
-                (initial with { ReadOnlyShare = Value(share), CursorFile = Value(cursor), QuickBoot = quick.Checked, ShareWithDisks = diskShares.Checked,
+                (initial with { ReadOnlyShare = Value(share), CursorFile = Value(cursor), QuickBoot = quick.Checked,
+                    FitByDefault = fit.Checked, TurboFloppy = floppy.Checked, ShareWithDisks = diskShares.Checked,
                     Engine = Value(engine), ProgramRom = Value(prog), GameRom = Value(game),
                     AgaRom = Value(aga), SystemDrawer = Value(sys), Exchange = Value(exchange),
                     Compose = compose.Checked, ShareClipboard = clipboard.Checked, UseIcons = tool.Checked,

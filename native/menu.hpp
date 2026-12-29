@@ -49,9 +49,8 @@ struct State {
 static State state;
 
 static std::wstring caption(const std::wstring& guest, const wchar_t* base) {
-    if (guest.empty() || guest == base) return base;
-    if (!base[0]) return guest;
-    return guest + L" \u2014 " + base;
+    if (!guest.empty()) return guest;
+    return base && base[0] ? base : L"Amiga";
 }
 
 static bool title(HWND hwnd, const wchar_t* base) {

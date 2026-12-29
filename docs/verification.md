@@ -10,6 +10,12 @@ Tested on 29 December 2026 using the integrated WinUAE build pinned in `tools/bu
 $env:WSA_LHA_SAMPLES = 'E:\games\amiga'
 $check = '.\tests\bin\Release\net8.0-windows\Tests.exe'
 & $check --media --scan $env:WSA_LHA_SAMPLES
+& $check --window work\demo\WindowTest open 20 --test-scale
+$cache = [guid]::NewGuid().ToString()
+& $check --window work\demo\FirstLight.adf boot 8 --reuse $cache
+& $check --window media\staged\Fizzleboot\Fizzleboot\Fizzleboot.adf boot 8 --reuse $cache --expect-restore
+& $check --window work\demo\FirstLight.adf boot 8 --reuse $cache --expect-restore
+& $check --window work\demo\FirstLight.adf boot 8 --reuse $cache --original
 & $check --window media\archives\hippoplayer.lha open 16
 & $check --window media\archives\pt23d.lha open 16
 ~~~
@@ -25,7 +31,10 @@ Use your own local path in place of the sample drive. Omit `-Offline` if you nee
 | Presentation | The hardware D3D11 test presented and read back pixels, resized, encountered a forced resize failure and continued presenting on the fallback HWND chain. Run the command in `graphics/Smoke.cpp` from the VS x64 tools prompt. |
 | Decorations | The real 68k WindowTest produced a native title and a 252×194 client clipped from a 752×576 renderer on all three profiles. No WinUAE status child was visible. |
 | Menus and controls | Synthetic Intuition structures and hidden Windows handles exercised menus, Ctrl shortcuts, joystick changes, keyboard mouse, all five scale selections and the full-view toggle. USB devices were simulated. Cursor tests verified pixels, hotspot, scaling, invalid memory and GDI lifetime. |
-| Application sessions | HippoPlayer reached the time display in a 256×254 client. ProTracker opened its own session. The three Deluxe Paint SCPs booted to AROS Workbook with native menus. All three guests stayed up concurrently for over 50 seconds. User interaction with these applications and actual sound output were not verified. |
+| Application sessions | HippoPlayer, ProTracker 2.3d and the supplied three-disk Deluxe Paint III set launched concurrently. All three waited for image content and appeared at 4× on the test monitor. Observed clients measured 512×508, 1280×1024 and 1280×800 respectively. The tracker used AGA. No manual interaction or sound check. |
+| Scale | The live WindowTest changed from 252×194 at 2× to 378×291 at 3× to 2646×2037 at 21× in Fit. A fresh process restored the saved Fit preference. Unit tests cover fractional DPI and screen limits. Physical mixed-DPI monitor changes still need manual testing. |
+| Checkpoints | On 68000 and 68020 the restored firmware reached the new program and the current Windows shares. A changed, read-only host folder supplied the probe, which wrote to a new Work folder. FirstLight and Fizzleboot switched displays across compatible floppy checkpoints on both models. Corrupted records fall back to a fresh boot. |
+| Floppy speed | An OCS FirstLight run showed a first window at 5.1 s with original timing, 3.5 s with turbo reads on a fresh startup and 2.7 s with turbo reads and a cached boot. The log showed direct DF0 DMA only in turbo mode. Single runs measured from process start, polled at 200 ms. Results include startup and presentation time. |
 | WHDLoad | Verified all 210 package members and the main executable digest. Arkanoid and Alien Breed II AGA archive launches used the real loader and displayed changing video modes without a reported CPU halt during a short run. No gameplay or save compatibility claim. |
 | Deluxe Paint III | Queried DF0 from AmigaDOS, found DPaint and its icon, launched the tool via WBStartup and observed a 640×400 display transition. The verified set has a separate direct-open profile. Drawing, tool cursors and saving still need a user-driven test. |
 

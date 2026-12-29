@@ -46,11 +46,20 @@ try {
             Assert-WSAExit 'Firmware ABI tests'
         }
         if ($Live) {
-            & $run --live $Engine --parallel
+            & $run --live $Engine --parallel --checkpoint
             Assert-WSAExit 'Concurrent Amiga boot and host I/O tests'
             foreach ($variant in 'open','aga','fast') {
                 & $run --window work\demo\WindowTest $variant 20 --engine $Engine --expect-crop
                 Assert-WSAExit "Live Intuition window test ($variant)"
+            }
+            & $run --window work\demo\WindowTest open 20 --engine $Engine --test-scale
+            Assert-WSAExit "Live window scale and persistence"
+            $reuse = [guid]::NewGuid().ToString()
+            foreach ($variant in 'boot-ocs','boot-aga') {
+                & $run --window work\demo\FirstLight.adf $variant 15 --engine $Engine --reuse $reuse --expect-disk
+                Assert-WSAExit "Cold disk and direct DMA ($variant)"
+                & $run --window work\demo\FirstLight.adf $variant 15 --engine $Engine --reuse $reuse --expect-disk --expect-restore
+                Assert-WSAExit "Restored disk and direct DMA ($variant)"
             }
         }
     }

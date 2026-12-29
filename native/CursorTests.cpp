@@ -63,6 +63,8 @@ int main() {
     mem[win+78]=64;
     changed_prefs.gfx_monitor[0].gfx_size_win={1880,1440};
     pump(); CHECK(custom && last.scale==5);
+    changed_prefs.gfx_monitor[0].gfx_size_win={3760,2880};
+    pump(); CHECK(custom && last.scale==10);
     put(win+74,0x30000); pump(); CHECK(!custom);
     put(win+74,0xfffffffc); pump(); CHECK(!custom);
     put(win+74,image+1); pump(); CHECK(!custom);

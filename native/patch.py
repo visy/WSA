@@ -24,8 +24,8 @@ if __name__ == '__main__':
                   '\n\tif (wsa_menu::message(hWnd, message, wParam, lParam)) return 0;')
     anchor = 'bool handle_events (void)\n{\n\tgdb_server_poll();'
     code = insert(code, anchor, anchor + '\n\twsa_controls::poll(&AMonitors[0]);\n\twsa_menu::poll(&AMonitors[0]);')
-    for name in ('intuition.hpp', 'menu.hpp', 'controls.hpp'):
-        path = dest / (name if name == 'intuition.hpp' else 'wsa_' + name)
+    for name in ('intuition.hpp', 'menu.hpp', 'controls.hpp', 'scale.hpp'):
+        path = dest / (name if name in ('intuition.hpp','scale.hpp') else 'wsa_' + name)
         data = (here / name).read_bytes()
         if not path.exists() or path.read_bytes() != data:
             path.write_bytes(data)

@@ -106,10 +106,8 @@ if (!$Stock) {
         throw 'WinUAE title or process identity code has changed.'
     }
     $caption = @'
-TCHAR wsaCompose[2];
-    if (GetEnvironmentVariable(_T("WSA_COMPOSE"), wsaCompose, 2) == 1 &&
-        wsaCompose[0] == _T('1') && currprefs.config_window_title[0]) {
-        SetWindowText(hwnd, currprefs.config_window_title);
+if (wsa_portable()) {
+        SetWindowText(hwnd, currprefs.config_window_title[0] ? currprefs.config_window_title : _T("Amiga"));
         return;
     }
     _tcscat (txt, _T("WinUAE"));
@@ -124,6 +122,23 @@ TCHAR wsaCompose[2];
     }
 '@
     $hostCode = $hostCode.Replace($captionAnchor, $caption).Replace($identityAnchor, $identity)
+    # Create the render and top-level windows with their session caption.
+    # setmaintitle runs later, after the HWND may already have been shown.
+    $gfxPath = Join-Path $src 'od-win32\win32gfx.cpp'
+    $gfxCode = [IO.File]::ReadAllText($gfxPath)
+    $initial = @'
+static bool firstwindow = true;
+    extern bool wsa_portable();
+    const TCHAR *wsaInitialTitle = wsa_portable()
+        ? (currprefs.config_window_title[0] ? currprefs.config_window_title : _T("Amiga"))
+        : _T("WinUAE");
+'@
+    $gfxCode = $gfxCode.Replace('static bool firstwindow = true;', $initial)
+    foreach ($class in @('PCsuxRox','AmigaPowah')) {
+        $gfxCode = $gfxCode.Replace(('_T("{0}"), _T("WinUAE"),' -f $class),
+                                    ('_T("{0}"), wsaInitialTitle,' -f $class))
+    }
+    [IO.File]::WriteAllText($gfxPath, $gfxCode, [Text.UTF8Encoding]::new($false))
     # Upstream public beta builds open HKCU for their warning token even
     # with an explicit INI. A WSA session must keep using its own INI when
     # registry access is unavailable and never fall back to winuae.ini.
@@ -210,6 +225,8 @@ if (wsa_portable()) {
     if ($LASTEXITCODE) { throw 'The frame patch failed.' }
     & $python -B (Join-Path $IntegrationRoot 'native\cursor_patch.py') $src
     if ($LASTEXITCODE) { throw 'The pointer patch failed.' }
+    & $python -B (Join-Path $IntegrationRoot 'native\boot_patch.py') $src
+    if ($LASTEXITCODE) { throw 'The startup checkpoint patch failed.' }
 }
 
 # The standalone VS Build Tools do not include ATL by default. The two

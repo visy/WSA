@@ -58,6 +58,7 @@ internal static class Program
             var session = new Session(Settings.Home, options, plan.File, plan.Boot, plan.Model, active, disks: plan.Disks, diskTool:plan.DiskTool);
             using var child = Process.Start(session.Start) ?? throw new IOException("Could not start WinUAE.");
             child.WaitForExit();
+            session.Checkpoint?.Complete(child.ExitCode == 0);
             if (child.ExitCode != 0)
                 throw new IOException($"WinUAE exited with code {child.ExitCode}. The launch files are in {session.Root}");
             session.Discard();

@@ -30,7 +30,7 @@ def test():
     env['PATH'] = str(compiler.parent) + os.pathsep + env['PATH']
     with tempfile.TemporaryDirectory(prefix='wsa-cursor-') as name:
         work = Path(name)
-        for path in ('MenuTests.cpp', 'CursorTests.cpp', 'controls.hpp', 'menu.hpp', 'cursor.hpp'):
+        for path in ('MenuTests.cpp', 'CursorTests.cpp', 'controls.hpp', 'scale.hpp', 'menu.hpp', 'cursor.hpp'):
             shutil.copyfile(here / path, work / path)
         (work / 'intuition.hpp').write_bytes(cursor_reader(here / 'intuition.hpp'))
         subprocess.run([compiler, '-std=c++20', '-static', '-Wall', '-Wextra', 'CursorTests.cpp',

@@ -14,10 +14,12 @@ public sealed record Settings
     public string CursorFile { get; init; } = "";
     public bool ShareWithDisks { get; init; }
     public bool QuickBoot { get; init; } = true;
+    public bool TurboFloppy { get; init; } = true;
     public bool Compose { get; init; } = true;
     public bool Menus { get; init; } = true;
     public bool UseIcons { get; init; } = true;
     public bool ShareClipboard { get; init; }
+    public bool FitByDefault { get; init; }
     public bool Ntsc { get; init; }
 
     internal static string Home => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmigaSubsystem");
