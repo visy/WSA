@@ -43,7 +43,7 @@ struct State {
     Snapshot displayed;
     ULONGLONG next = 0;
     unsigned pending = 0;
-    bool tracking = false, updating = false;
+    bool tracking = false, updating = false, refresh = false;
     bool consumed[128] = {};
 };
 static State state;
@@ -161,15 +161,17 @@ static void poll(AmigaMonitor* mon) {
     auto now = currprefs.cpu_thread ? Snapshot{} : Reader<Banks>(banks).read();
     unsigned request = state.pending;
     state.pending = 0;
-    if (request && GetForegroundWindow() == hwnd &&
+    bool hidden=GetPropW(hwnd,L"WSA.Borderless")!=nullptr;
+    if (!hidden && request && GetForegroundWindow() == hwnd &&
         !((GetKeyState(VK_CONTROL) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN) |
            GetKeyState(VK_SHIFT) | GetKeyState(VK_MENU)) & 0x8000)) {
         dispatch(state.displayed, now, request, inputdevice_do_keyboard);
     }
-    if (state.displayed.menus != now.menus && !replace(mon, now.menus)) {
+    if (!hidden && (state.refresh || state.displayed.menus != now.menus) && !replace(mon, now.menus)) {
         state.updating = false;
         return;
     }
+    state.refresh=hidden;
     bool changed = state.displayed.title != now.title;
     state.displayed = std::move(now);
     if (changed) SetWindowTextW(hwnd, caption(state.displayed.title, currprefs.config_window_title).c_str());

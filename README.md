@@ -4,12 +4,48 @@ WSA opens Amiga software from 64-bit Windows Explorer. Each launch has its own e
 
 ## Start here
 
-1. Extract the entire package to a permanent local folder. Run `AmigaSubsystem.exe` once as your usual Windows user. No administrator account is needed.
-2. Check the **Work** folder. Optionally select a separate read-only **Windows** folder. Leave ROM paths blank for the included firmware. **Install WHDLoad** checks the official 21.0 user-small archive in Downloads first, then tries the [official site](https://www.whdload.de/). It is only needed for slave-based installs.
-3. Save with **Enable Explorer integration** checked. Press Enter on `examples\WindowTest` to test an extensionless Amiga executable. Right-click `examples\FirstLight.adf` and choose **Autoboot on Amiga** to run the included Copper display. Windows 11 may put the verbs under **Show more options** (Shift+F10). If Explorer still has the old extension cached, sign out and back in.
-4. Save documents to `Work:` before quitting. Use an application's own Quit command first. The Windows close button ends its entire guest session. To unregister this copy, run `.\AmigaSubsystem.exe remove` before moving it. Use `.\AmigaSubsystem.exe eject-all` to disconnect its mappings. Neither removes user files.
+1. Extract the whole package to a permanent local folder. Keep `AmigaSubsystem.exe`, `AmigaShell.dll`, `engine` and `firmware` together. Run `AmigaSubsystem.exe` as your normal Windows user.
+2. On **General**, check **Enable Explorer integration**. On **Sharing**, choose a dedicated **Work folder** for files you want to keep. You can also share a separate read-only **Windows folder**.
+3. Leave the ROM fields on **Firmware** blank to use AROS. A Workbench drawer is optional. **Display** controls scaling, Windows frames and menus, pointer appearance, and PAL or NTSC video.
+4. Click **Save**. In Explorer, select `examples\WindowTest` and press Enter. If Windows asks for an app, right-click the file and choose **Run on Amiga**. On Windows 11, use **Show more options** or Shift+F10. Try **Autoboot on Amiga** on `examples\FirstLight.adf` for the Copper display.
+5. Save documents to `Work:`. Use the Amiga program's Quit command before closing its Windows window. Closing the window ends that guest session.
 
-WSA registers a per-user classic shell context-menu handler with MayChangeDefaultMenu. It probes a bounded local header before offering actions. It leaves Windows EXE associations intact. Explorer, file policies and third-party handlers can override default verbs. Use the explicit right-click command where needed. Only open software you trust.
+For WHDLoad installs, choose **General → Install WHDLoad**. WSA checks Downloads for the official 21.0 user-small archive before trying the [official site](https://www.whdload.de/).
+
+## Explorer integration and repair
+
+Registration applies only to the current Windows user. The classic Explorer extension reads a small local file header to identify Amiga software, including programs with no extension. It can offer a default action for recognized content. WSA also registers **Open with** and a separate **Open with Windows Subsystem for Amiga** command for `.adf`, `.hdf`, `.rdb`, `.scp`, `.lha` and `.slave`. It leaves Windows EXE associations and your chosen default applications intact.
+
+To register or repair this copy directly, open **Windows PowerShell 5.1** or **PowerShell 7** in the extracted folder containing `AmigaSubsystem.exe`. Run the following as the Windows user who runs Explorer. The commands wait for the graphical executable and check its actual exit code.
+
+~~~powershell
+$wsa = (Get-Item -LiteralPath '.\AmigaSubsystem.exe' -ErrorAction Stop).FullName
+foreach ($action in 'register', 'status') {
+    $result = Start-Process -FilePath $wsa -ArgumentList $action -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+    if ($result.ExitCode -ne 0) {
+        throw "WSA $action failed with exit code $($result.ExitCode)."
+    }
+}
+Write-Host 'Explorer registration verified for this Windows user.'
+~~~
+
+`register` returns 0 on success. `status` returns 0 for a complete registration pointing to this copy and 2 for missing or incomplete registration. Either command returns 1 on error. Running `install` opens Settings interactively.
+
+Registration checks the entries and launcher files. Explorer can still cache an older DLL, policy can block extensions, and another app can take precedence on double-click. Try Shift+F10 first. If you have updated or moved the package, sign out and back in after registration. For a direct launch, drop one trusted file onto `AmigaSubsystem.exe` or run `.\AmigaSubsystem.exe open ".\examples\WindowTest"`. Network paths, offline placeholders and links are excluded from the shell probe.
+
+Before moving or removing the package, clear **General → Enable Explorer integration** and click **Save**, or run `.\AmigaSubsystem.exe remove`. Use `.\AmigaSubsystem.exe eject-all` to disconnect its drive mappings. Neither action deletes your files.
+
+## Relocating a development checkout
+
+Close running guests, then run this from the repository root in PowerShell. Choose an empty or new destination.
+
+~~~powershell
+.\tools\relocate.ps1 -Destination 'D:\dev\wsa' -RegisterExplorer
+~~~
+
+The helper keeps the original as a backup. It copies the Git checkout, local media, runnable distribution and generated fixtures. It skips disposable sessions and intermediate builds. It checks Git history, working tree status and the hashes of the distribution and media before registering Explorer from the new folder. Supply `-SourceZip` and `-LibZip` to cache the WinUAE source and library archives for offline builds. Omit `-RegisterExplorer` to make a copy without changing Windows settings.
+
+## Opening Amiga software
 
 | Explorer selection | Action |
 |---|---|
@@ -22,9 +58,13 @@ WSA registers a per-user classic shell context-menu handler with MayChangeDefaul
 
 For a local Deluxe Paint III 7z containing SCPs, extract the three files together and open the one ending in `(Program).scp`. The tested 1989 Program dump is recognized by its digest. Enter starts DPaint from DF0 using WBStartup, with Work available. Right-click **Autoboot on Amiga** to run the disk's normal startup. Enable **Share folders with boot disks** to use Work in that mode when the booted OS supports host volumes. The supplied originals stay write-protected.
 
+In **HippoPlayer**, choose **Add** to open the file requester and select a module from `Work:`. **Eject** or Tab unloads the current module. To hear playback while you work, leave the player running and switch to another application.
+
 ## Windows controls
 
-Right-click the window title bar or press Alt+Space, then choose **Amiga (WSA)**. Controls apply to this window. Scale choices also persist for the next launch of the same program or disk.
+**Maximize** sizes the window itself to the largest integer scale that fits the monitor's work area. The picture fills the client without padding. **Alt+Enter** uses the entire monitor in a borderless window, centering the integer-scaled picture with padding where needed. Restore the window or press Alt+Enter again to return to the previous scale. These temporary views preserve the program's saved scale.
+
+Right-click the title bar or press Alt+Space, then choose **Amiga (WSA)**. Controls apply to this window. Explicit scale choices also persist for the next launch of the same program or disk.
 
 | Control | Function |
 |---|---|
@@ -34,12 +74,13 @@ Right-click the window title bar or press Alt+Space, then choose **Amiga (WSA)**
 | Insert, Home, Page Down | Left Amiga, Right Amiga and Help. Optionally map F9/F10 to the two Amiga keys. Ctrl+letter activates an unambiguous matching native menu shortcut. |
 | Use Windows display scale | Follow this monitor's DPI. Start at 2× for 100%, 3× for 125–150% and 4× for 175–200%. The result rounds up to whole pixels and shrinks if needed to fit the work area. |
 | Integer scale fit to screen | Take the largest whole-pixel step that fits the active guest client plus native frame and menus inside the current monitor's work area, up to 21×. |
+| ×2 caption button or Next integer scale | The label shows the current scale. Click to advance one step through all fitting integers, up to 21×, then wrap to 1×. If the title bar is too narrow for a fourth button, use Alt+Space and choose Amiga (WSA) → Next integer scale. |
 | 1× to 5× | Lock a fixed scale independent of Windows DPI. |
 | Turbo floppy reads | Toggle fast DMA on standard floppy images in this window. Turn it off before retrying a timing-sensitive loader. |
-| Show full Amiga screen | Restore the whole framebuffer to access another guest window, custom control or original menu. |
+| Show full Amiga screen | Reveal the full guest framebuffer to access another guest window, custom control or original menu. Alt+Enter separately controls whether the Windows window fills the monitor. |
 | F12 | Advanced WinUAE configuration for this session. |
 
-The launcher defaults to Windows display scale. Enable **Use integer scale fit to screen for programs without a saved scale** in settings to change the default. The system menu remembers each explicit mode immediately, including Windows display scale. Preferences follow the resolved program or disk path, independently of its changing Intuition title. Moving a program to another path gives it a new preference. The small files are under `%LOCALAPPDATA%\AmigaSubsystem\WindowScales`. Fit can need a large D3D surface for a small client on a high-resolution monitor. Use a fixed factor if GPU memory is limited.
+The launcher defaults to Windows display scale. Enable **Display → Fit to screen at an integer scale by default** for programs without a saved scale. The system menu remembers each explicit mode immediately, including Windows display scale. Preferences follow the resolved program or disk path, independently of its changing Intuition title. Moving a program to another path gives it a new preference. The small files are under `%LOCALAPPDATA%\AmigaSubsystem\WindowScales`. Fit can need a large D3D surface for a small client on a high-resolution monitor. Use a fixed factor if GPU memory is limited.
 
 A read-only Intuition snapshot supplies native titles and menus. The compositor clips the active standard window to its client rectangle using its real border fields. Its mouse coordinates stay relative to the original rendering surface. The per-launch Windows frame follows the active guest window. Secondary windows within the same machine do not have independent Windows handles. Guest-drawn gadgets, requesters and custom screens can still show Amiga artwork. Menu items without a unique keyboard command remain available via the original guest menu. Direct hardware programs may continue to draw and capture their own pointer.
 

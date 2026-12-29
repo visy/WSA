@@ -7,7 +7,8 @@
 namespace wsa_controls {
 constexpr UINT windowsMouse = 0xb000, keyboardMouse = 0xb010, rawMouse = 0xb020;
 constexpr UINT keypad = 0xb030, fullView = 0xb040, functionKeys = 0xb050, floppyTurbo = 0xb060;
-constexpr UINT scaleDpi = 0xb070, scaleFit = 0xb080;
+constexpr UINT scaleDpi = 0xb070, scaleFit = 0xb080, toggleDisplay = 0xb090;
+constexpr UINT nextScale = 0xb0a0;
 constexpr UINT scaleBase = 0xb100, padBase = 0xb200;
 constexpr const wchar_t* fullProperty = L"WSA.FullScreenView";
 
@@ -15,6 +16,9 @@ struct State {
     HWND owner = nullptr;
     HMENU menu = nullptr;
     UINT pending = 0;
+    WINDOWPLACEMENT placement{};
+    LONG_PTR style = 0;
+    HMENU detached = nullptr;
     std::wstring pads[MAX_INPUT_DEVICES];
 };
 static State state;
@@ -79,11 +83,14 @@ static void populate() {
     };
     automatic(scaleDpi,L"Use Windows &display scale",wsa_scale::dpiMode);
     automatic(scaleFit,L"&Integer scale fit to screen",wsa_scale::fitMode);
+    auto nextLabel=L"&Next integer scale  (" + std::to_wstring(scale()) + L"\u00d7)";
+    item(nextScale,nextLabel.c_str());
     for (int i = 1; i <= 5; ++i) {
         auto label = L"&" + std::to_wstring(i) + L"\u00d7";
         item(scaleBase + i*16, label.c_str(), wsa_scale::mode == i);
     }
     separator();
+    item(toggleDisplay,L"&Fullscreen\tAlt+Enter", wsa_scale::borderless(state.owner));
     item(floppyTurbo, L"&Turbo floppy reads", changed_prefs.floppy_speed == 0);
     item(fullView, L"Show &full Amiga screen", GetPropW(state.owner, fullProperty) != nullptr);
     separator();
@@ -92,10 +99,21 @@ static void populate() {
     item(functionKeys, L"Use F&9 / F10 as Left / Right Amiga", functionMode);
 }
 
+static bool accelerator(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (!state.owner || hwnd!=state.owner || wp!=VK_RETURN || isfullscreen()!=0 ||
+        !(lp & (1u<<29)) || (msg!=WM_SYSKEYDOWN && msg!=WM_SYSKEYUP && msg!=WM_SYSCHAR))
+        return false;
+    if (msg==WM_SYSKEYDOWN && !(lp & (1u<<30))) state.pending=toggleDisplay;
+    return true;
+}
+
 static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!state.owner || hwnd != state.owner) return false;
+    if (accelerator(hwnd,msg,wp,lp)) return true;
     if (msg == WM_NCDESTROY) {
         RemovePropW(hwnd, fullProperty);
+        RemovePropW(hwnd, wsa_scale::screenProp);
+        if (state.detached) DestroyMenu(state.detached);
         state = {}; // Windows owns the attached popup.
     } else if (msg == WM_INITMENUPOPUP && reinterpret_cast<HMENU>(wp) == state.menu) {
         populate();
@@ -107,7 +125,7 @@ static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DefWindowProcW(hwnd, msg, wp, lp);
             return true;
         }
-        if ((id >= windowsMouse && id <= scaleFit) ||
+        if ((id >= windowsMouse && id <= nextScale) ||
             (id > scaleBase && id <= scaleBase + 5*16) ||
             (id >= padBase && id < padBase + 16*MAX_INPUT_DEVICES)) {
             state.pending = id;
@@ -117,7 +135,48 @@ static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return false;
 }
 
+// Keep the emulated display windowed. Switching WinUAE to exclusive mode
+// would replace the presentation target and lose the Intuition crop.
+static void toggleScreen(AmigaMonitor* mon) {
+    HWND h=state.owner;
+    if (!h || IsIconic(h) || mon->in_sizemove) return;
+    MONITORINFO display{};
+    display.cbSize=sizeof(display);
+    if (!GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&display)) return;
+    const UINT flags=SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOSENDCHANGING;
+    ++mon->in_sizemove;
+    if (wsa_scale::borderless(h)) {
+        RemovePropW(h,wsa_scale::screenProp);
+        SetWindowLongPtrW(h,GWL_STYLE,state.style);
+        if (state.detached && SetMenu(h,state.detached)) state.detached=nullptr;
+        SetWindowPos(h,nullptr,0,0,0,0,flags | SWP_NOSIZE | SWP_NOMOVE);
+        SetWindowPlacement(h,&state.placement);
+    } else {
+        state.placement.length=sizeof(state.placement);
+        if (!GetWindowPlacement(h,&state.placement) ||
+            !SetPropW(h,wsa_scale::screenProp,reinterpret_cast<HANDLE>(1))) {
+            --mon->in_sizemove;
+            return;
+        }
+        if (IsZoomed(h)) ShowWindow(h,SW_RESTORE);
+        state.style=GetWindowLongPtrW(h,GWL_STYLE);
+        HMENU bar=GetMenu(h);
+        if (bar && SetMenu(h,nullptr)) state.detached=bar;
+        SetWindowLongPtrW(h,GWL_STYLE,(state.style & ~LONG_PTR(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+        const auto& r=display.rcMonitor;
+        SetWindowPos(h,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,flags);
+    }
+    --mon->in_sizemove;
+    wsa_scale::settling=0;
+    wsa_scale::reposition=true;
+    InvalidateRect(h,nullptr,TRUE);
+}
+
 static void apply(UINT id) {
+    if (id==nextScale) {
+        wsa_scale::cycle(state.owner);
+        return;
+    }
     if (id == floppyTurbo) {
         changed_prefs.floppy_speed = changed_prefs.floppy_speed == 0 ? 100 : 0;
         set_config_changed();
@@ -193,9 +252,23 @@ static void poll(AmigaMonitor* mon) {
     const UINT command = state.pending;
     if (command) {
         state.pending = 0;
-        apply(command);
+        if (command==toggleDisplay) toggleScreen(mon);
+        else apply(command);
     }
 }
+}
+
+// Input backends also report the physical Return key to the guest. Keep
+// both halves of an Alt+Enter stroke on the host even if Alt is released first.
+bool wsa_return_key(bool down, bool alt) {
+    static bool held=false;
+    if (!down) {
+        bool consumed=held;
+        held=false;
+        return consumed;
+    }
+    if (alt && wsa_controls::state.owner && !isfullscreen()) held=true;
+    return held;
 }
 
 // The upstream integer filter measures in hires, doubled scanlines. Its

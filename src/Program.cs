@@ -1,7 +1,6 @@
-using Microsoft.Win32;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+
 
 namespace AmigaSubsystem;
 
@@ -14,10 +13,15 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         try
         {
+            // Explorer may supply just the path when users pick the executable
+            // in Open With or drop a file on a shortcut.
+            if (args.Length == 1 && Path.IsPathFullyQualified(args[0])) args = ["open", args[0]];
             string verb = args.FirstOrDefault()?.ToLowerInvariant() ?? "settings";
-            var drives = new Mounts(Settings.Home);
             if (verb is "settings" or "install") { Setup.Edit(Settings.Read()); return 0; }
+            if (verb == "register") { Shell.Register(); return 0; }
+            if (verb == "status") return Shell.IsRegistered() ? 0 : 2;
             if (verb == "remove") { Shell.Remove(); return 0; }
+            var drives = new Mounts(Settings.Home);
             if (verb == "eject-all") { drives.EjectAll(); return 0; }
             if (args.Length != 2) throw new ArgumentException("Expected a file after " + verb);
             string file = args[1];
@@ -66,6 +70,11 @@ internal static class Program
         }
         catch (Exception e)
         {
+            if (args.Length == 1 && args[0].ToLowerInvariant() is "register" or "status" or "remove")
+            {
+                Console.Error.WriteLine(e.Message);
+                return 1;
+            }
             MessageBox.Show(e.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
@@ -74,47 +83,4 @@ internal static class Program
     internal static void Explore(string path) =>
         Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
             { UseShellExecute = false, ArgumentList = { path } })?.Dispose();
-}
-
-internal static class Shell
-{
-    const string Id = "{61C580F8-88B3-4EA7-A498-61461DCE9DF8}";
-    const string Base = @"Software\Classes\";
-    const string Class = Base + @"CLSID\" + Id;
-    const string Server = Class + @"\InProcServer32";
-    static string Dll => Path.Combine(Settings.InstallDir, "AmigaShell.dll");
-    static readonly string[] Handlers = [Base + @"*\shellex\ContextMenuHandlers\AmigaSubsystem",
-                                            Base + @"Drive\shellex\ContextMenuHandlers\AmigaSubsystem"];
-    [DllImport("shell32.dll")] static extern void SHChangeNotify(int what, uint flags, nint first, nint second);
-    internal static bool IsRegistered()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(Server);
-        return string.Equals(key?.GetValue(null) as string, Dll, StringComparison.OrdinalIgnoreCase);
-    }
-    internal static void Register()
-    {
-        if (!File.Exists(Dll) || !File.Exists(Path.Combine(Settings.InstallDir,"AmigaSubsystem.exe")))
-            throw new IOException("Extract the entire Windows package before enabling Explorer integration.");
-        using var key = Registry.CurrentUser.CreateSubKey(Server);
-        key.SetValue("", Dll);
-        key.SetValue("ThreadingModel", "Apartment");
-        Registry.CurrentUser.CreateSubKey(Class + @"\shellex\MayChangeDefaultMenu").Dispose();
-        foreach (var path in Handlers)
-        {
-            using var h = Registry.CurrentUser.CreateSubKey(path);
-            h.SetValue("", Id);
-        }
-        SHChangeNotify(0x08000000, 0, 0, 0);
-    }
-    internal static void Remove()
-    {
-        if (!IsRegistered()) return;
-        foreach (var path in Handlers)
-        {
-            using var h = Registry.CurrentUser.OpenSubKey(path);
-            if ((h?.GetValue(null) as string) == Id) Registry.CurrentUser.DeleteSubKeyTree(path, false);
-        }
-        Registry.CurrentUser.DeleteSubKeyTree(Class, false);
-        SHChangeNotify(0x08000000,0,0,0);
-    }
 }

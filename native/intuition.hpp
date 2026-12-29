@@ -156,7 +156,7 @@ class Reader {
         }
         return {};
     }
-    Address active() const {
+    Address intuition() const {
         if (!memory.valid(4, 4, false)) return 0;
         Address exec = ptr(4);
         structure(exec, 382);
@@ -165,18 +165,23 @@ class Reader {
             structure(lib, 22);
             if (memory.byte(lib+8) == 9 && text(ptr(lib+10), 80) == L"intuition.library") {
                 structure(lib, 64);
-                Address w = ptr(lib+52), screen = ptr(lib+56);
-                if (!w || !screen || word(lib+20) < 30) return 0;
-                structure(screen, 8);
-                structure(w, 86);
-                if (ptr(w+46) != screen || !word(w+8) || !word(w+10)) return 0;
-                // Don't reflect an obscured screen's controls over a custom screen.
-                if (ptr(lib+60) && ptr(lib+60) != screen) return 0;
-                return w;
+                return word(lib+20) >= 30 ? lib : 0;
             }
             lib = ptr(lib);
         }
         return 0;
+    }
+    Address active() const {
+        Address lib = intuition();
+        if (!lib) return 0;
+        Address w = ptr(lib+52), screen = ptr(lib+56);
+        if (!w || !screen) return 0;
+        structure(screen, 8);
+        structure(w, 86);
+        if (ptr(w+46) != screen || !word(w+8) || !word(w+10)) return 0;
+        // Don't reflect an obscured screen's controls over a custom screen.
+        if (ptr(lib+60) && ptr(lib+60) != screen) return 0;
+        return w;
     }
     std::vector<Entry> items(Address p, bool sub, bool parentEnabled) {
         std::vector<Entry> rows;
@@ -224,6 +229,18 @@ class Reader {
     }
 
 public:
+    bool screenSize(int& width, int& height) const {
+        try {
+            Address lib = intuition();
+            if (!lib) return false;
+            Address screen = ptr(lib+60);
+            structure(screen, 16);
+            if (word(screen+8) || word(screen+10)) return false;
+            width=word(screen+12);
+            height=word(screen+14);
+            return width>=160 && height>=100 && width<=2048 && height<=1536;
+        } catch (const Invalid&) { return false; }
+    }
     explicit Reader(const Memory& m) : memory(m) {}
     Snapshot read() {
         Snapshot result;

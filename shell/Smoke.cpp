@@ -19,12 +19,37 @@ using Path = std::wstring;
 
 struct Drop final : IDataObject {
     Path path;
-    bool multi;
-    Drop(Path p, bool m) : path(p), multi(m) {}
+    bool multi, ids;
+    Drop(Path p, bool m, bool i=false) : path(p), multi(m), ids(i) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
     ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
     ULONG STDMETHODCALLTYPE Release() override { return 1; }
     HRESULT STDMETHODCALLTYPE GetData(FORMATETC* fmt, STGMEDIUM* data) override {
+        if (ids) {
+            if (fmt->cfFormat != RegisterClipboardFormatW(CFSTR_SHELLIDLIST)) return DV_E_FORMATETC;
+            auto* absolute = ILCreateFromPathW(path.c_str());
+            if (!absolute) return E_FAIL;
+            PCUITEMID_CHILD leaf = ILFindLastID(absolute);
+            auto* directory = ILCloneFull(absolute);
+            CHECK(directory && ILRemoveLastID(directory));
+            const UINT head = sizeof(CIDA) + sizeof(UINT);
+            const UINT folder = ILGetSize(directory), file = ILGetSize(leaf);
+            HGLOBAL glob = GlobalAlloc(GHND, head+folder+file);
+            CHECK(glob);
+            auto* block = static_cast<CIDA*>(GlobalLock(glob));
+            block->cidl=1;
+            block->aoffset[0]=head;
+            block->aoffset[1]=head+folder;
+            memcpy(reinterpret_cast<BYTE*>(block)+head, directory, folder);
+            memcpy(reinterpret_cast<BYTE*>(block)+head+folder, leaf, file);
+            GlobalUnlock(glob);
+            ILFree(directory);
+            ILFree(absolute);
+            *data = {};
+            data->tymed = TYMED_HGLOBAL;
+            data->hGlobal = glob;
+            return S_OK;
+        }
         if (fmt->cfFormat != CF_HDROP) return DV_E_FORMATETC;
         size_t bytes = (path.size() + 1) * sizeof(wchar_t);
         HGLOBAL glob = GlobalAlloc(GHND, sizeof(DROPFILES) + bytes*(multi ? 2 : 1) + sizeof(wchar_t));
@@ -102,9 +127,10 @@ int wmain(int argc, wchar_t** argv) {
     IContextMenu* cm = nullptr;
     CHECK(init->QueryInterface(IID_PPV_ARGS(&cm)) == S_OK);
     int cases = 0;
-    auto test = [&](Path name, UINT flags, std::vector<std::string> verbs, UINT last=12, bool multi=false) {
+    auto test = [&](Path name, UINT flags, std::vector<std::string> verbs, UINT last=12, bool multi=false,
+                    bool ids=false, bool keepDefault=false) {
         ++cases;
-        Drop obj(name, multi);
+        Drop obj(name, multi, ids);
         CHECK(init->Initialize(nullptr, &obj, nullptr) == S_OK);
         HMENU menu = CreatePopupMenu();
         CHECK(menu && AppendMenuW(menu, MF_STRING, 2, L"Existing") && SetMenuDefaultItem(menu, 2, FALSE));
@@ -112,7 +138,7 @@ int wmain(int argc, wchar_t** argv) {
         if (result != HRESULT(verbs.size())) fwprintf(stderr, L"case %d: %ls (%ld verbs)\n", cases, name.c_str(), result);
         CHECK(result == HRESULT(verbs.size()));
         CHECK(GetMenuItemCount(menu) == int(1+verbs.size()));
-        CHECK(GetMenuDefaultItem(menu, FALSE, 0) == ((verbs.empty() || (flags & CMF_NODEFAULT)) ? 2u : 10u));
+        CHECK(GetMenuDefaultItem(menu, FALSE, 0) == ((verbs.empty() || keepDefault || (flags & CMF_NODEFAULT)) ? 2u : 10u));
         for (size_t i=0; i < verbs.size(); ++i) {
             char verb[64];
             wchar_t help[64], label[64];
@@ -152,6 +178,7 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<uint32_t> hunk = {1011,0,1,0,0,1,1001,1,0x70004e75,1010};
     auto app = fixture(L"HiP & \u00c4", hunk);
     test(app, CMF_DEFAULTONLY, {"open"});
+    test(app, CMF_DEFAULTONLY, {"open"}, 12, false, true);
     CMINVOKECOMMANDINFO cmd{};
     cmd.cbSize = sizeof cmd;
     CHECK(cm->InvokeCommand(&cmd) == S_OK);
@@ -186,10 +213,21 @@ int wmain(int argc, wchar_t** argv) {
     disk[1] = ~disk[0];
     test(fixture(L"Boot.adf", disk), CMF_NORMAL, {"mount", "boot"});
     disk[0] = 0x41424344;
+    auto other = fixture(L"Unknown.hdf",disk);
+    test(other, CMF_DEFAULTONLY, {});
+    test(other, CMF_NORMAL, {"mount", "boot"},12,false,false,true);
+    test(fixture(L"Short.adf",disk), CMF_DEFAULTONLY, {});
+    disk[0] = 0x89484446; disk[1] = 0x0d0a1a0a;
+    test(fixture(L"Science.hdf",disk), CMF_NORMAL, {});
+    disk[0] = 0x52454449; disk[1] = 0x53303031;
+    test(fixture(L"Database.rdb",disk), CMF_NORMAL, {});
+    disk[0] = 0x41424344;
+    disk.resize(901120/4);
     auto game = fixture(L"Game.adf", disk);
     test(game, CMF_NORMAL, {"mount", "boot"});
     test(game, CMF_DEFAULTONLY, {"mount"});
     test(game, CMF_EXTENDEDVERBS, {"mount"}, 10);
+    disk[0] = 0x5244534b;
     test(fixture(L"Disk.hdf", disk), CMF_NORMAL, {"mount", "boot"});
     test(fixture(L"Disk.RDB", disk), CMF_NORMAL, {"mount", "boot"});
     test(fixture(L"Disk.hdz", disk), CMF_NORMAL, {});
@@ -198,6 +236,10 @@ int wmain(int argc, wchar_t** argv) {
     auto flux = fixture(L"DPaint (Program).SCP", disk);
     test(flux, CMF_DEFAULTONLY, {"open"});
     test(flux, CMF_EXTENDEDVERBS, {"open", "boot", "boot-aga", "boot-fast"}, 13);
+    wide.lpVerbW = nullptr;
+    wide.lpVerb = MAKEINTRESOURCEA(1);
+    CHECK(cm->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&wide)) == S_OK);
+    dispatched(L"boot "+flux);
     test(fixture(L"NotAGame.slave", hunk), CMF_NORMAL, {});
     auto slave = fixture(L"Launch.Slave", {1011,0,1,0,0,4,1001,4,0x70ff4e75,
         0x5748444c,0x4f414453,0x00110030,1010});
@@ -224,6 +266,6 @@ int wmain(int argc, wchar_t** argv) {
     erase(dll);
     erase(mock);
     CHECK(RemoveDirectoryW(temp.c_str()));
-    printf("Explorer DLL passed %d menu checks, COM lifetime and three real process dispatches. No registration.\n", cases);
+    printf("Explorer DLL passed %d menu checks, COM lifetime and four real process dispatches. No registration.\n", cases);
     return 0;
 }

@@ -9,13 +9,22 @@ static int preference() {
     wchar_t text[8]{};
     DWORD n=GetEnvironmentVariableW(L"WSA_SCALE_MODE",text,8);
     if (n==3 && !wcscmp(text,L"fit")) return fitMode;
-    if (n==1 && *text>=L'1' && *text<=L'5') return *text-L'0';
+    if ((n==1 || n==2) && *text>=L'1' && *text<=L'9') {
+        int value=*text-L'0';
+        if (n==1) return value;
+        if (text[1]>=L'0' && text[1]<=L'9') {
+            value=value*10+text[1]-L'0';
+            if (value<=limit) return value;
+        }
+    }
     return dpiMode;
 }
 static int mode = preference();
 static ULONGLONG settling;
 static HMONITOR target;
 static bool reposition;
+constexpr const wchar_t* screenProp=L"WSA.Borderless";
+inline bool borderless(HWND window) { return GetPropW(window,screenProp)!=nullptr; }
 
 static void remember() {
     wchar_t path[1024];
@@ -94,10 +103,28 @@ inline bool adjust(HWND window, const RECT& surface, const RECT& outer, const RE
     if (!monitor(window,work)) return false;
     int availableW=work.right-work.left-(outer.right-outer.left-view.right);
     int availableH=work.bottom-work.top-(outer.bottom-outer.top-view.bottom);
-    int desired=factor(mode,getdpiforwindow(window),availableW,availableH,areaW,areaH,actual);
+    // Both temporary modes leave the remembered windowed scale alone.
+    // Maximize must fit the frame and menu. Fullscreen uses the whole monitor.
+    const bool screen=borderless(window);
+    int desired=factor((screen || IsZoomed(window)) ? fitMode : mode,getdpiforwindow(window),
+                       screen ? view.right : availableW,screen ? view.bottom : availableH,
+                       areaW,areaH,actual);
     if (desired==actual || desired==current()) return false;
     resize(window,desired);
     return true;
+}
+
+// Use the last visible crop, not the overscan-sized swap chain. A fixed
+// scale chosen on a larger monitor can exceed today's maximum.
+inline void cycle(HWND window) {
+    RECT view{},outer{},work{};
+    int step=current();
+    if (!step || !GetClientRect(window,&view) || !GetWindowRect(window,&outer) ||
+        !monitor(window,work) || !view.right || !view.bottom || borderless(window)) return;
+    int w=work.right-work.left-(outer.right-outer.left-view.right);
+    int h=work.bottom-work.top-(outer.bottom-outer.top-view.bottom);
+    int largest=factor(fitMode,96,w,h,view.right,view.bottom,step);
+    choose(window,step>=largest ? 1 : step+1);
 }
 
 // Keep the entire caption and client in the work area on a resize, including

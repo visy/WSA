@@ -58,10 +58,38 @@ struct Region {
     bool operator==(const Region&) const = default;
 };
 static HWND child;
-static bool clipped;
+static bool clipped, zoomed;
+static Region mask{};
 static ULONGLONG next;
 static Region candidate{};
 static constexpr const wchar_t* prop = L"WSA.ClientClip";
+
+// The full render surface is still the origin for WinUAE's mouse mapping.
+// Confine captured input to the visible portion, excluding the letterbox.
+static void clipmouse(AmigaMonitor* mon) {
+    if (!child || mon->hAmigaWnd!=child || !GetPropW(mon->hMainWnd,prop)) return;
+    RECT client{},clip{};
+    if (!GetClientRect(mon->hMainWnd,&client)) return;
+    MapWindowPoints(mon->hMainWnd,nullptr,reinterpret_cast<POINT*>(&client),2);
+    if (mask.w) {
+        RECT area{mask.x,mask.y,mask.x+mask.w,mask.y+mask.h};
+        MapWindowPoints(child,nullptr,reinterpret_cast<POINT*>(&area),2);
+        if (!IntersectRect(&client,&client,&area)) return;
+    }
+    if (IntersectRect(&clip,&client,&mon->amigawinclip_rect)) mon->amigawinclip_rect=clip;
+}
+
+static bool setmask(HWND render, Region area) {
+    if (mask==area) return true;
+    HRGN r=area.w ? CreateRectRgn(area.x,area.y,area.x+area.w,area.y+area.h) : nullptr;
+    if (area.w && !r) return false;
+    if (!SetWindowRgn(render,r,TRUE)) {
+        if (r) DeleteObject(r);
+        return false;
+    }
+    mask=area; // Windows owns the region after success.
+    return true;
+}
 
 // Map cached active raster edges into the full render child using exactly
 // the same scale and offsets as WinUAE's native absolute mouse mapping.
@@ -129,9 +157,18 @@ static void poll(AmigaMonitor* mon) {
     auto parent=mon->hMainWnd;
     HWND render=mon->hAmigaWnd;
     if (!parent || !render || render==parent || GetParent(render)!=parent ||
-        IsIconic(parent) || IsZoomed(parent) ||
+        IsIconic(parent) ||
         isfullscreen()!=0 || GetWindowThreadProcessId(parent,nullptr)!=GetCurrentThreadId()) return;
-    if (child!=render) {child=render; clipped=false; candidate={};}
+    if (child!=render) {child=render; clipped=false; candidate={}; mask={};}
+    const bool zoom=IsZoomed(parent), screen=wsa_scale::borderless(parent);
+    if (zoom!=zoomed) {
+        zoomed=zoom;
+        wsa_scale::settling=0;
+        wsa_scale::reposition=true;
+        next=0;
+    }
+    if ((screen || zoom) && !GetPropW(parent,prop)) SetPropW(parent,prop,reinterpret_cast<HANDLE>(1));
+    if (!screen && !setmask(render,{})) return;
     auto tick=GetTickCount64();
     if (tick<next) return;
     next=tick+70;
@@ -155,23 +192,40 @@ static void poll(AmigaMonitor* mon) {
     if (!adisplays[0].picasso_on && (revealed || (wsa_frame_ready() &&
         (wsa_scale::mode!=wsa_scale::fitMode || (readyAt && tick>=readyAt+120)))) &&
         wsa_scale::adjust(parent,surface,outer,view,area.w,area.h)) return;
-    if (!use && !clipped && !wsa_scale::reposition) return;
+    if (!screen && !zoom && !use && !clipped && !wsa_scale::reposition) return;
     POINT pos{};
     MapWindowPoints(render,parent,&pos,1);
-    if (pos.x==-area.x && pos.y==-area.y && view.right==area.w && view.bottom==area.h && use==clipped && !wsa_scale::reposition)
+    int x=(screen ? (view.right-area.w)/2 : 0)-area.x;
+    int y=(screen ? (view.bottom-area.h)/2 : 0)-area.y;
+    if (pos.x==x && pos.y==y && !wsa_scale::reposition &&
+        (screen ? mask==area : view.right==area.w && view.bottom==area.h && use==clipped))
         return;
     ++mon->in_sizemove;
-    if (use) SetPropW(parent,prop,reinterpret_cast<HANDLE>(1));
-    else RemovePropW(parent,prop);
-    int frameW=outer.right-outer.left+area.w-view.right;
-    int frameH=outer.bottom-outer.top+area.h-view.bottom;
-    auto placement=wsa_scale::place(parent,outer,frameW,frameH);
-    SetWindowPos(parent,nullptr,placement.x,placement.y,frameW,frameH,
-        SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSENDCHANGING);
-    SetWindowPos(render,nullptr,-area.x,-area.y,0,0,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSIZE);
+    if (screen) {
+        // Fullscreen fills the monitor. Mask the child so the desktop
+        // behind an Intuition window never leaks into the unused margins.
+        if (!setmask(render,area)) { --mon->in_sizemove; return; }
+        wsa_scale::reposition=false;
+    } else {
+        if (use || zoom) SetPropW(parent,prop,reinterpret_cast<HANDLE>(1));
+        else RemovePropW(parent,prop);
+        int frameW=outer.right-outer.left+area.w-view.right;
+        int frameH=outer.bottom-outer.top+area.h-view.bottom;
+        auto placement=wsa_scale::place(parent,outer,frameW,frameH);
+        RECT work;
+        if (zoom && wsa_scale::monitor(parent,work)) {
+            placement.x=work.left+(work.right-work.left-frameW)/2;
+            placement.y=work.top+(work.bottom-work.top-frameH)/2;
+        }
+        SetWindowPos(parent,nullptr,placement.x,placement.y,frameW,frameH,
+            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSENDCHANGING);
+    }
+    SetWindowPos(render,nullptr,x,y,0,0,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSIZE);
     GetWindowRect(parent,&mon->mainwin_rect);
     GetWindowRect(render,&mon->amigawin_rect);
     mon->amigawinclip_rect=mon->amigawin_rect;
+    clipmouse(mon);
+    updatemouseclip(mon);
     --mon->in_sizemove;
     clipped=use;
     write_log(_T("WSA client: x=%d y=%d width=%d height=%d\n"),area.x,area.y,area.w,area.h);
@@ -180,4 +234,33 @@ static void poll(AmigaMonitor* mon) {
 
 void wsa_show_main(HWND hwnd, int mode) {
     wsa_frame::show(hwnd,mode);
+}
+
+// AROS takes IECLASS_POINTERPOS in screen pixels. The stock mousehack
+// path produces beam coordinates, including blanking and doubled lines.
+// Invert the same transform used to locate the Intuition client.
+bool wsa_aros_pointer(int px, int py, int& x, int& y) {
+    static const bool enabled=[] {
+        wchar_t value[2];
+        return GetEnvironmentVariableW(L"WSA_AROS_POINTER",value,2)==1 && value[0]==L'1';
+    }();
+    if (!enabled || currprefs.cpu_thread || adisplays[0].picasso_on ||
+        !AMonitors[0].hMainWnd ||
+        GetWindowThreadProcessId(AMonitors[0].hMainWnd,nullptr)!=GetCurrentThreadId()) return false;
+    int sw,sh,rw,rh,ox,oy;
+    wsa_menu::Banks banks;
+    if (!wsa_menu::Reader<wsa_menu::Banks>(banks).screenSize(sw,sh)) return false;
+    wsa_raster_bounds(rw,rh,ox,oy);
+    float dx,dy,mx,my;
+    getfilteroffset(0,&dx,&dy,&mx,&my);
+    if (rw<128 || rh<96 || rw>4096 || rh>3072 || ox< -1024 || oy< -1024 ||
+        ox>2048 || oy>2048 || !(mx>0 && my>0 && mx<=12 && my<=12 &&
+        dx>=-4096 && dx<=4096 && dy>=-4096 && dy<=4096)) return false;
+    auto axis=[](int p, float scale, double origin, int extent, int pixels) {
+        double v=((p+0.5)/scale-origin)*pixels/extent;
+        return v<=0 ? 0 : v>=pixels ? pixels-1 : int(v);
+    };
+    x=axis(px,mx,ox+dx,rw,sw);
+    y=axis(py,my,oy+dy,rh,sh);
+    return true;
 }

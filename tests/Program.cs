@@ -153,9 +153,24 @@ File.WriteAllText(original,"C:LoadWB\nC:EndCLI >NIL:\n");
 var toolIcon = new byte[78];
 toolIcon[0] = 0xe3; toolIcon[1]=0x10; toolIcon[48]=3;
 File.WriteAllBytes(hello+".info",toolIcon);
+var standalone = new Session(root,settings,hello,false,Model.Ocs,[],firmware);
+Require(standalone.Start.Environment["WSA_AROS_POINTER"]=="1","AROS screen-coordinate pointer mode");
+Require(File.ReadAllText(standalone.Startup).EndsWith(
+    "Run >NIL: <NIL: SYS:C/WSAStart \"APP:Hello\"\nEndCLI >NIL:\n"),"standalone AROS tool closes its startup console");
+standalone.Discard();
+var cli = new Session(root,settings with {UseIcons=false},hello,false,Model.Ocs,[],firmware);
+Require(File.ReadAllText(cli.Startup).EndsWith("\n\"APP:Hello\"\nCD SYS:\n"),"CLI launch stays in the foreground");
+cli.Discard();
+// An explicitly supplied ROM may have no resident Run or EndCLI.
+var externalRom = new Session(root,settings with {ProgramRom=sample},hello+".info",false,Model.Ocs,[],firmware);
+Require(externalRom.Start.Environment["WSA_AROS_POINTER"]=="0","external ROM keeps native mousehack coordinates");
+Require(File.ReadAllText(externalRom.Startup).EndsWith("\nSYS:C/WSAStart \"APP:Hello\"\nCD SYS:\n"),
+    "external ROM tool retains the synchronous helper");
+externalRom.Discard();
 var wb = new Session(root,settings with {SystemDrawer=Path.GetDirectoryName(sys)!},hello+".info",false,Model.Ocs,[],firmware);
 var startup = File.ReadAllText(wb.Startup);
 Require(startup.IndexOf("LoadWB") < startup.IndexOf("WSAStart") && startup.IndexOf("WSAStart") < startup.IndexOf("EndCLI"),"Workbench injection");
+Require(!startup.Contains("Run >NIL:") && startup.EndsWith("C:EndCLI >NIL:\n"), "preserve custom Workbench shell lifecycle");
 Require(!File.ReadAllText(original).Contains("WSAStart"),"template unchanged");
 Require(Media.IsProgram(Path.Combine(wb.Boot,"C","WSAStart")),"helper");
 File.Copy(sample,Path.Combine(root,"test.hdf"));
@@ -174,7 +189,7 @@ if (args.Contains("--media"))
         Require(tool.DiskTool=="DPaint" && tool.Disks.Count==3,"recognized Deluxe Paint set");
         Require(Archives.Resolve(paint,"boot",root).DiskTool==null,"explicit boot respects original disk");
         var d=new Session(root,settings,tool.File,tool.Boot,tool.Model,[],firmware,tool.Disks,tool.DiskTool);
-        Require(File.ReadAllText(d.Startup).Contains("SYS:C/WSAStart \"DF0:DPaint\"") &&
+        Require(File.ReadAllText(d.Startup).EndsWith("Run >NIL: <NIL: SYS:C/WSAStart \"DF0:DPaint\"\nEndCLI >NIL:\n") &&
             File.ReadAllText(d.Config).Contains("floppy2wp=true"),"floppy Workbench startup");
         d.Discard();
         Console.WriteLine("PASS  Deluxe Paint III direct launch plan and original boot option");

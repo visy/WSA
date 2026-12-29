@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 namespace AmigaSubsystem;
@@ -6,6 +7,7 @@ namespace AmigaSubsystem;
 internal static class WindowScale
 {
     const string Prefix = "WSA.Amiga.P";
+    const int MaxScale = 8192 / 376; // WinUAE's widest render target and the nominal raster width.
 
     internal static void Configure(string dataRoot, ProcessStartInfo start, string appId, bool fitByDefault)
     {
@@ -33,12 +35,15 @@ internal static class WindowScale
                 // MoveFileEx while we finish reading the previous preference.
                 using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                 long length = input.Length;
-                if (length is 1 or 3)
+                if (length is >= 1 and <= 3)
                 {
                     Span<byte> data = stackalloc byte[(int)length];
                     input.ReadExactly(data);
                     string value = Encoding.ASCII.GetString(data);
-                    if (value is "dpi" or "fit" or "1" or "2" or "3" or "4" or "5")
+                    // Require canonical, unpadded ASCII, including for the caption button.
+                    if (value is "dpi" or "fit" ||
+                        (int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out int factor) &&
+                         factor is >= 1 and <= MaxScale && value == factor.ToString(CultureInfo.InvariantCulture)))
                         start.Environment["WSA_SCALE_MODE"] = value;
                 }
             }

@@ -19,6 +19,7 @@ internal sealed class Session
     internal BootCache? Checkpoint { get; }
     readonly List<string> lines = [];
     readonly Settings settings;
+    bool aros;
     string? bootstrap;
     readonly HashSet<string> labels = new(StringComparer.OrdinalIgnoreCase) { "System", "App", "Work", "SYS", "RAM", "C", "T", "S", "LIBS", "ENV" };
 
@@ -78,6 +79,7 @@ internal sealed class Session
             Start.Environment["WSA_COMPOSE"] = settings.Compose ? "1" : "0";
             Start.Environment["WSA_INTUITION"] = settings.Menus ? "1" : "0";
             Start.Environment["WSA_CURSOR"] = "1";
+            Start.Environment["WSA_AROS_POINTER"] = aros ? "1" : "0";
             Start.Environment.Remove("WSA_CURSOR_FILE");
             if (!string.IsNullOrEmpty(settings.CursorFile))
             {
@@ -134,17 +136,17 @@ internal sealed class Session
         bool a500 = !aga && boot && !diskTool && Media.IsFloppy(file);
         string rom = aga ? settings.AgaRom : a500 ? settings.GameRom : settings.ProgramRom;
         string main = Path.Combine(firmware, "WSA.rom"), ext = Path.Combine(firmware, "WSA.ext.rom");
-        bool replacement = string.IsNullOrWhiteSpace(rom);
+        aros = string.IsNullOrWhiteSpace(rom);
         Add("config_description", "WSA " + model);
         Add("config_window_title", Title[..Math.Min(Title.Length,120)]);
         Add("config_version","6.1.1");
-        if (replacement && File.Exists(main) && File.Exists(ext))
+        if (aros && File.Exists(main) && File.Exists(ext))
         {
             Add("kickstart_rom_file", main);
             Add("kickstart_ext_rom_file", ext);
             bootstrap = Path.Combine(firmware,"WSABootstrap");
         }
-        else if (replacement) Add("kickstart_rom_file", ":AROS");
+        else if (aros) Add("kickstart_rom_file", ":AROS");
         else if (File.Exists(rom)) Add("kickstart_rom_file", Path.GetFullPath(rom));
         else throw new FileNotFoundException("The selected ROM was not found. Open WSA settings to change it.", rom);
 
@@ -179,7 +181,7 @@ internal sealed class Session
             accel ? "cycle_exact=false" : "cycle_exact=true",
             a500 ? "chipmem_size=1" : aga ? "chipmem_size=4" : "chipmem_size=2",
             a500 ? "bogomem_size=2" : "bogomem_size=0",
-            "fastmem_size=" + (a500 ? (replacement ? "2" : "0") : aga ? "8" : "4"),
+            "fastmem_size=" + (a500 ? (aros ? "2" : "0") : aga ? "8" : "4"),
             "z3mem_size=" + (accel ? "64" : "0")
         ]);
         if (!boot || !Media.IsFloppy(file)) lines.AddRange(["nr_floppies=1","floppy0type=0","floppy1type=-1"]);
@@ -234,13 +236,20 @@ internal sealed class Session
         code.CopyTo(output);
     }
 
+    // WSAStart must stay alive until the Workbench tool replies. AROS has
+    // resident Run and EndCLI commands, so give the helper its own process
+    // and close the boot shell without leaving a console behind the tool.
+    string LaunchCommand(string command, bool standaloneTool) =>
+        aros && standaloneTool ? $"Run >NIL: <NIL: {command}\nEndCLI >NIL:\n" : $"{command}\nCD SYS:\n";
+
     void StartDiskTool(string name)
     {
         InstallStarter();
         Directory.CreateDirectory(Path.GetDirectoryName(Startup)!);
         Mount(0,"System",Boot,true,100);
-        File.WriteAllText(Startup,"CD DF0:\nStack 65536\nSYS:C/WSAStart " +
-            Media.PathToCommand("DF0:"+name) + "\nCD SYS:\n",Encoding.Latin1);
+        string command = "SYS:C/WSAStart " + Media.PathToCommand("DF0:"+name);
+        File.WriteAllText(Startup,"CD DF0:\nStack 65536\n" +
+            LaunchCommand(command, standaloneTool: true),Encoding.Latin1);
     }
 
     void SharedDrives(IReadOnlyList<Mounted> mounted)
@@ -335,7 +344,7 @@ internal sealed class Session
             if (!Media.IsProgram(loader)) throw new InvalidDataException("C\\WHDLoad is not an Amiga program.");
             command = "SYS:C/WHDLoad " + name + " PRELOAD" + (Directory.Exists(Path.Combine(drawer,"data")) ? " DATA=data" : "");
         }
-        string block = "\n; Explorer launch\nCD \"APP:\"\nStack 65536\n" + command + "\nCD SYS:\n";
+        string block = "\n; Explorer launch\nCD \"APP:\"\nStack 65536\n" + LaunchCommand(command, tool && !wb);
         string result = script.Insert(end?.Index ?? script.Length, block);
         File.WriteAllBytes(Startup, Encoding.Latin1.GetBytes(result.EndsWith('\n') ? result : result + "\n"));
     }

@@ -16,7 +16,8 @@ constexpr size_t pathChars = 4096;
 HMODULE self;
 LONG objects, probes;
 
-enum Kind : DWORD { Unknown, Program, Floppy, BootableFloppy, HardDisk, MountedDrive, Archive, Slave, Flux };
+enum Kind : DWORD { Unknown, Program, Floppy, BootableFloppy, HardDisk, MountedDrive, Archive, Slave, Flux,
+                    UnverifiedDisk };
 struct Prefix {
     BYTE bytes[4096];
     DWORD read;
@@ -86,6 +87,15 @@ struct Prefix {
         }
         return sum == 0xffffffff;
     }
+
+    bool amigaVolume() const {
+        if (read >= 4 && !memcmp(bytes, "DOS", 3) && bytes[3] <= 7) return true;
+        // RigidDiskBlock may follow unused sectors. Keep the menu probe
+        // bounded; a later RDB can still be opened explicitly.
+        for (DWORD i = 0; i + 4 <= read; i += 512)
+            if (!memcmp(bytes+i, "RDSK", 4)) return true;
+        return false;
+    }
 };
 
 constexpr DWORD skipFlags = FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
@@ -148,8 +158,20 @@ Kind detect(wchar_t* path) {
     }
     if (header.length < 1024) return Unknown;
     if (!_wcsicmp(dot, L".scp") && !memcmp(header.bytes, "SCP", 3)) return Flux;
-    if (!_wcsicmp(dot, L".adf")) return header.bootable() ? BootableFloppy : Floppy;
-    if (!_wcsicmp(dot, L".hdf") || !_wcsicmp(dot, L".rdb")) return HardDisk;
+    if (!_wcsicmp(dot, L".adf")) {
+        // Avoid making a small unrelated file the default boot target.
+        if (!header.amigaVolume() && header.length != 901120 && header.length != 1802240 &&
+            memcmp(header.bytes, "UAE--ADF", 8) && memcmp(header.bytes, "UAE-1ADF", 8))
+            return UnverifiedDisk;
+        return header.bootable() ? BootableFloppy : Floppy;
+    }
+    if (!_wcsicmp(dot, L".hdf") || !_wcsicmp(dot, L".rdb")) {
+        // HDF scientific data and Redis snapshots share these extensions.
+        if (!memcmp(header.bytes, "\x89HDF\r\n\x1a\n", 8) ||
+            !memcmp(header.bytes, "\x0e\x03\x13\x01", 4) || !memcmp(header.bytes, "REDIS", 5))
+            return Unknown;
+        return header.amigaVolume() ? HardDisk : UnverifiedDisk;
+    }
     return Unknown;
 }
 
@@ -253,10 +275,30 @@ public:
     HRESULT STDMETHODCALLTYPE Initialize(PCIDLIST_ABSOLUTE, IDataObject* data, HKEY) override {
         kind = Unknown;
         count = 0;
+        path[0] = 0;
         if (!data) return E_INVALIDARG;
         FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         STGMEDIUM medium{};
-        if (FAILED(data->GetData(&fmt, &medium))) return E_INVALIDARG;
+        if (FAILED(data->GetData(&fmt, &medium))) {
+            // Some Explorer selections expose only Shell item IDs. Resolve
+            // exactly one filesystem path and run the same bounded probe.
+            IShellItemArray* items = nullptr;
+            if (FAILED(SHCreateShellItemArrayFromDataObject(data, IID_PPV_ARGS(&items)))) return S_OK;
+            DWORD total = 0;
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(items->GetCount(&total)) && total == 1 &&
+                SUCCEEDED(items->GetItemAt(0, &item))) {
+                PWSTR file = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file))) {
+                    if (SUCCEEDED(StringCchCopyW(path, pathChars, file)))
+                        kind = classify(path);
+                    CoTaskMemFree(file);
+                }
+                item->Release();
+            }
+            items->Release();
+            return S_OK;
+        }
         auto drop = static_cast<HDROP>(medium.hGlobal);
         if (medium.tymed == TYMED_HGLOBAL && drop && DragQueryFileW(drop, 0xffffffff, nullptr, 0) == 1) {
             const UINT n = DragQueryFileW(drop, 0, nullptr, 0);
@@ -269,7 +311,7 @@ public:
     HRESULT STDMETHODCALLTYPE QueryContextMenu(HMENU menu, UINT index, UINT first, UINT last, UINT flags) override {
         count = 0;
         bool only = (flags & CMF_DEFAULTONLY) != 0;
-        const bool makeDefault = kind != MountedDrive && !(flags & CMF_NODEFAULT);
+        const bool makeDefault = kind != MountedDrive && kind != UnverifiedDisk && !(flags & CMF_NODEFAULT);
         if (!menu || first > last || kind == Unknown || (only && !makeDefault)) return S_OK;
         auto add = [&](const Verb& v) {
             if (count < _countof(commands) && count <= last-first && InsertMenuW(menu, index+count, MF_BYPOSITION|MF_STRING,
@@ -278,7 +320,7 @@ public:
         };
         if (kind == MountedDrive) add(eject);
         else {
-            const bool image = kind == Floppy || kind == BootableFloppy || kind == HardDisk;
+            const bool image = kind == Floppy || kind == BootableFloppy || kind == HardDisk || kind == UnverifiedDisk;
             add(kind == Program ? run : kind == Archive ? runArchive :
                 kind == Slave ? runSlave : kind == Flux ? runFlux : mount);
             if (count && makeDefault) SetMenuDefaultItem(menu, first, FALSE);
@@ -311,7 +353,8 @@ public:
     }
     HRESULT STDMETHODCALLTYPE InvokeCommand(CMINVOKECOMMANDINFO* ci) override {
         if (!ci || ci->cbSize < sizeof *ci) return E_INVALIDARG;
-        const bool wide = ci->cbSize >= sizeof(CMINVOKECOMMANDINFOEX) && (ci->fMask & CMIC_MASK_UNICODE);
+        const bool wide = ci->cbSize >= sizeof(CMINVOKECOMMANDINFOEX) && (ci->fMask & CMIC_MASK_UNICODE) &&
+                          reinterpret_cast<CMINVOKECOMMANDINFOEX*>(ci)->lpVerbW;
         LPCWSTR w = wide ? reinterpret_cast<CMINVOKECOMMANDINFOEX*>(ci)->lpVerbW : nullptr;
         if (wide ? IS_INTRESOURCE(w) : IS_INTRESOURCE(ci->lpVerb)) {
             UINT i = wide ? LOWORD(w) : LOWORD(ci->lpVerb);

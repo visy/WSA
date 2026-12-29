@@ -21,6 +21,13 @@ try {
         if ($LASTEXITCODE) { throw "Explorer test build failed ($LASTEXITCODE)" }
         & $smoke
         if ($LASTEXITCODE) { throw "Explorer test failed ($LASTEXITCODE)" }
+        $check = Join-Path $OutDir 'registration'
+        $options = @('-c','Release','-o',$check,'--artifacts-path',(Join-Path $OutDir 'artifacts'),
+            '-p:TargetPlatformDisplayName=Windows','-p:NuGetAudit=false','-p:UseSharedCompilation=false','--ignore-failed-sources')
+        & dotnet build (Join-Path $PSScriptRoot 'RegistrationTests.csproj') @options
+        if ($LASTEXITCODE) { throw "Registration test build failed ($LASTEXITCODE)" }
+        & (Join-Path $check 'Tests.exe')
+        if ($LASTEXITCODE) { throw "Registration test failed ($LASTEXITCODE)" }
     }
 }
 finally {

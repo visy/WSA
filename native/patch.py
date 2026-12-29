@@ -45,6 +45,8 @@ if __name__ == '__main__':
     anchor = 'void inputdevice_do_keyboard(int code, int state)\n{'
     text = insert(keys.read_text(encoding='utf-8'), anchor, anchor + '''
     extern int wsa_amiga_key(int, int);
+    extern bool wsa_return_key(bool, bool);
+    if (code == AK_RET && wsa_return_key(state!=0,keybuf[AK_LALT] || keybuf[AK_RALT])) return;
     extern bool wsa_menu_key(int, int, bool);
     if (code == AK_F9 || code == AK_F10)
         code = wsa_amiga_key(code, state);

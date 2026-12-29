@@ -11,12 +11,15 @@ $env:WSA_LHA_SAMPLES = 'E:\games\amiga'
 $check = '.\tests\bin\Release\net8.0-windows\Tests.exe'
 & $check --media --scan $env:WSA_LHA_SAMPLES
 & $check --window work\demo\WindowTest open 20 --test-scale
+& $check --window work\demo\WindowTest open 25 --test-maximize
+& $check --window work\demo\FirstLight.adf boot 25 --test-maximize
+& $check --window work\demo\FirstLight.adf boot 35 --test-button
 $cache = [guid]::NewGuid().ToString()
 & $check --window work\demo\FirstLight.adf boot 8 --reuse $cache
 & $check --window media\staged\Fizzleboot\Fizzleboot\Fizzleboot.adf boot 8 --reuse $cache --expect-restore
 & $check --window work\demo\FirstLight.adf boot 8 --reuse $cache --expect-restore
 & $check --window work\demo\FirstLight.adf boot 8 --reuse $cache --original
-& $check --window media\archives\hippoplayer.lha open 16
+& $check --window media\archives\hippoplayer.lha open 25 --test-hip
 & $check --window media\archives\pt23d.lha open 16
 ~~~
 
@@ -24,7 +27,10 @@ Use your own local path in place of the sample drive. Omit `-Offline` if you nee
 
 | Check | Observed |
 |---|---|
-| Native host | 34 unregistered Explorer menu checks, COM lifetime and three actual test-process dispatches passed. Per-user Explorer registration and the default action in a real Explorer desktop still need testing. |
+| Native host | 40 unregistered Explorer menu checks, COM lifetime and four test-process dispatches passed. A simulated registry covers install, repair, relocation, removal and rollback. The default action in a real Explorer desktop still needs testing. |
+| Settings | The layout harness rendered all four tabs at 96 to 240 DPI and after returning to 96 DPI. It checks for overlapping controls and clipped labels at default and minimum sizes. |
+| Maximize and fullscreen | On a 4096×2160 monitor, FirstLight maximized to a 3200×2000 client. Alt+Enter put that same picture at (448, 80) on a borderless monitor-sized surface. Both FirstLight and WindowTest returned to their original 2× crop and position without rewriting their preferences. |
+| HippoPlayer 2.45 | Sent mouse motion and button messages to the test process's render child at 5×. Eject retained the player and Add opened the guest file requester. A diagnostic readback of the D3D11 buffer contained the expected four colors, including gray #999999 and muted blue #6688BB. No audio or desktop color-management test. |
 | OFS, FFS, RDB | Synthetic disk geometry, recovery, corruption, extraction and simulated drive lifecycle tests passed. The managed shell denied live inspection of DOS device letters. |
 | File sharing | Three concurrent guests ran the diagnostic from a read-only Windows volume. Each wrote its own response on Work. Attempts to create a file on the read-only volume failed. The test included non-ASCII and comma-containing paths. NTFS metadata cases passed. Creating test hard links, symlinks and junctions was restricted. |
 | Firmware | Unicorn 68000 and 68020 checks cover guest code, failure cleanup and missing or corrupt extensions. Actual 68000/OCS, 68020/AGA and 68060/AGA boots all reported a verified ROM module. |
@@ -33,6 +39,7 @@ Use your own local path in place of the sample drive. Omit `-Offline` if you nee
 | Menus and controls | Synthetic Intuition structures and hidden Windows handles exercised menus, Ctrl shortcuts, joystick changes, keyboard mouse, all five scale selections and the full-view toggle. USB devices were simulated. Cursor tests verified pixels, hotspot, scaling, invalid memory and GDI lifetime. |
 | Application sessions | HippoPlayer, ProTracker 2.3d and the supplied three-disk Deluxe Paint III set launched concurrently. All three waited for image content and appeared at 4× on the test monitor. Observed clients measured 512×508, 1280×1024 and 1280×800 respectively. The tracker used AGA. No manual interaction or sound check. |
 | Scale | The live WindowTest changed from 252×194 at 2× to 378×291 at 3× to 2646×2037 at 21× in Fit. A fresh process restored the saved Fit preference. Unit tests cover fractional DPI and screen limits. Physical mixed-DPI monitor changes still need manual testing. |
+| Title bar | The FirstLight test found the scale button next to the standard caption controls, clicked it through every integer from 2× to 10× and verified the wrap to 1× and the saved value. |
 | Checkpoints | On 68000 and 68020 the restored firmware reached the new program and the current Windows shares. A changed, read-only host folder supplied the probe, which wrote to a new Work folder. FirstLight and Fizzleboot switched displays across compatible floppy checkpoints on both models. Corrupted records fall back to a fresh boot. |
 | Floppy speed | An OCS FirstLight run showed a first window at 5.1 s with original timing, 3.5 s with turbo reads on a fresh startup and 2.7 s with turbo reads and a cached boot. The log showed direct DF0 DMA only in turbo mode. Single runs measured from process start, polled at 200 ms. Results include startup and presentation time. |
 | WHDLoad | Verified all 210 package members and the main executable digest. Arkanoid and Alien Breed II AGA archive launches used the real loader and displayed changing video modes without a reported CPU halt during a short run. No gameplay or save compatibility claim. |

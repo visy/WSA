@@ -39,6 +39,9 @@ try {
         & $run
         Assert-WSAExit 'Host tests'
         if ($Test) {
+            # Use a fresh STA process so the DPI tests own WinForms initialization.
+            & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -STA -File .\tests\SetupLayout.ps1
+            Assert-WSAExit 'Settings layout and DPI changes'
             & .\native\test-menu.ps1 -Compiler $Compiler
             python -B native\cursor_patch.py --test
             Assert-WSAExit 'Native pointer tests'
@@ -54,6 +57,13 @@ try {
             }
             & $run --window work\demo\WindowTest open 20 --engine $Engine --test-scale
             Assert-WSAExit "Live window scale and persistence"
+            foreach ($target in 'WindowTest','FirstLight.adf') {
+                $verb = if ($target -eq 'WindowTest') { 'open' } else { 'boot' }
+                & $run --window "work\demo\$target" $verb 25 --engine $Engine --test-maximize
+                Assert-WSAExit "Window maximize, fullscreen and restore ($target)"
+            }
+            & $run --window work\demo\FirstLight.adf boot 35 --engine $Engine --test-button
+            Assert-WSAExit 'Integer scale caption button'
             $reuse = [guid]::NewGuid().ToString()
             foreach ($variant in 'boot-ocs','boot-aga') {
                 & $run --window work\demo\FirstLight.adf $variant 15 --engine $Engine --reuse $reuse --expect-disk

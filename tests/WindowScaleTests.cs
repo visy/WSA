@@ -31,7 +31,8 @@ internal static class WindowScaleTests
             if (path != Path.Combine(folder,"WindowScales",First+".scale") || File.Exists(path) ||
                 Check(First,true,"fit") != path || File.Exists(path))
                 throw new Exception("A fresh scale preference must follow the launcher default.");
-            foreach (string value in new[] {"dpi","fit","1","2","3","4","5"})
+            var factors = Enumerable.Range(1,21).Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            foreach (string value in new[] {"dpi","fit"}.Concat(factors))
             {
                 File.WriteAllText(path+".tmp", value, Encoding.ASCII);
                 File.Move(path+".tmp", path, true);
@@ -39,7 +40,8 @@ internal static class WindowScaleTests
                     Check(Second,false,"dpi") is not string other || other == path)
                     throw new Exception("A saved scale did not stay with its program.");
             }
-            foreach (string invalid in new[] {"", "0", "6", "fit\n", "DPI", " 3 ", new string('1', 8192)})
+            foreach (string invalid in new[] {"", "0", "01", "09", "010", "022", "22", "99", "100", "+1", "-1",
+                "1\0", "21\0", "7 ", "\t9", "2\n", "fit\n", "DPI", " 3 ", new string('1',8192)})
             {
                 File.WriteAllText(path, invalid, Encoding.ASCII);
                 if (Check(First,false,"dpi") != path || Check(First,true,"fit") != path)
