@@ -93,13 +93,13 @@ internal static class WindowRun
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    static void Mouse(Process child,nint parent,nint render,int x,int y,uint message)
+    static void Mouse(Process child,nint parent,nint render,int x,int y,uint message,bool quiet=false)
     {
         if (render==0 || GetWindowThreadProcessId(render,out uint owner)==0 || owner!=child.Id)
             throw new InvalidOperationException("The emulator no longer owns its display.");
         var p=new Rect{Left=x,Top=y};
         MapWindowPoints(parent,render,ref p,1);
-        Console.WriteLine($"Mouse {message:X} at {p.Left},{p.Top}");
+        if (!quiet) Console.WriteLine($"Mouse {message:X} at {p.Left},{p.Top}");
         if (!PostMessageW(render,message,message==0x201 ? 1u : 0u,(p.Top<<16)|(p.Left&65535)))
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     }
@@ -205,9 +205,22 @@ internal static class WindowRun
         int hipStep=0;
         bool requester=false;
         if (hip) s.Start.Environment["WSA_SCALE_MODE"]="5";
-        if ((testMax && testScale) || (testButton && (testScale || testMax || hip)))
+        bool northSouth=args.Contains("--test-north-south"), trainer=args.Contains("--test-wonderboy");
+        bool testMouse=northSouth || trainer;
+        GameMouse? mouse=null;
+        int mouseScale=2, scaleArg=Array.IndexOf(args,"--mouse-scale");
+        if (scaleArg>=0 && (!testMouse || scaleArg+1>=args.Length ||
+            !int.TryParse(args[scaleArg+1],out mouseScale) || mouseScale is <1 or >21))
+            throw new ArgumentException("Use --mouse-scale 1 through 21 with --test-north-south or --test-wonderboy.");
+        if ((testMax && testScale) || (testButton && (testScale || testMax || hip)) ||
+            (testMouse && (testScale || testMax || testButton || hip)) || (northSouth && trainer))
             throw new ArgumentException("Run each window interaction test separately.");
-        if (testScale || testMax || testButton || args.Contains("--expect-crop") || args.Contains("--expect-disk"))
+        if (testMouse)
+        {
+            s.Start.ArgumentList.Add("-winmouselog");
+            s.Start.Environment["WSA_SCALE_MODE"]=mouseScale.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        else if (testScale || testMax || testButton || args.Contains("--expect-crop") || args.Contains("--expect-disk"))
             s.Start.Environment["WSA_SCALE_MODE"]="2";
         s.Start.Environment.TryGetValue("WSA_SCALE_PATH",out var savedScale);
         string scalePath=savedScale ?? "";
@@ -354,6 +367,16 @@ internal static class WindowRun
                     continue;
                 }
                 if(last!=desc) {Console.WriteLine($"{clock.Elapsed.TotalSeconds:0.0}s {desc}");last=desc;}
+                if (testMouse)
+                {
+                    if (render==0 || rect.Bottom!=(trainer ? 250 : 200)*mouseScale) continue;
+                    mouse??=new GameMouse(child,s.Root,trainer);
+                    var origin=new Rect();
+                    MapWindowPoints(hwnd,render,ref origin,1);
+                    if (mouse.Tick(origin.Left,origin.Top,mouseScale,
+                        (x,y)=>Mouse(child,hwnd,render,x,y,0x200,quiet:true))) break;
+                    continue;
+                }
                 if (hip)
                 {
                     // HiP 2.45 at 5x. Eject should leave the player active.
@@ -419,6 +442,7 @@ internal static class WindowRun
         }
         finally
         {
+            mouse?.Dispose();
             if(!child.HasExited){child.CloseMainWindow();if(!child.WaitForExit(2400))child.Kill();}
             child.WaitForExit();
         }
@@ -426,6 +450,11 @@ internal static class WindowRun
         var log=Path.Combine(s.Root,"winuaelog.txt");
         bool Logged(string text) => File.Exists(log) && File.ReadLines(log).Any(line=>line.Contains(text));
         bool halted=Logged("CPU halted:");
+        if (testMouse && mouse?.Passed!=true)
+        {
+            Console.Error.WriteLine($"Guest mouse motion not verified for {s.Title}, last window {last}");
+            return 1;
+        }
         if (testButton)
         {
             if (!wrapped || ReadScale(scalePath)!="1")

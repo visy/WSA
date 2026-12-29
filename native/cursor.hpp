@@ -7,6 +7,9 @@
 std::atomic_bool wsa_hide_pointer{false};
 extern int sprite_0_width, sprite_0_height;
 extern uae_u32 sprite_0_colors[4];
+extern int wsa_sprite_x, wsa_sprite_y;
+extern uae_u32 wsa_sprite_frame;
+extern void wsa_mouse_delta(int device, int axis, int delta);
 
 namespace wsa_cursor {
 struct Shape {
@@ -101,6 +104,73 @@ static HCURSOR custom, preferred;
 static Shape last{};
 static ULONGLONG next;
 
+// The guest driver can still send heartbeats after a game takes over
+// the display and starts reading JOY0DAT directly.
+static bool direct, hidden;
+static bool hardware() { return direct || !mousehack_alive(); }
+
+struct Motion {
+    HWND child{};
+    int device{}, scale{}, x{}, y{}, dx{}, dy{};
+    uae_u32 sent{};
+};
+static Motion motion;
+
+// JOY0DAT has wrapping 8-bit counters. Spread large jumps on entry over
+// multiple frames, even if the host stops moving immediately.
+static void drain() {
+    if (!motion.child || motion.sent == timeframes || (!motion.dx && !motion.dy)) return;
+    motion.sent = timeframes;
+    auto axis = [](int i, int& pending) {
+        int step = pending < -64 ? -64 : pending > 64 ? 64 : pending;
+        if (step) wsa_mouse_delta(motion.device, i, step);
+        pending -= step;
+    };
+    axis(0, motion.dx);
+    axis(1, motion.dy);
+}
+
+static bool move(AmigaMonitor* mon, int device, int x, int y) {
+    if (!integrated(mon->monitor_id) || !hardware()) {
+        motion = {};
+        return false;
+    }
+    int k = wsa_controls::scale();
+    // WinUAE includes the hovered render child in isfocus() for an
+    // uncaptured mouse. Crossing into it must not require a click.
+    if (!isfocus() || device < 0 || !k || mon->in_sizemove || wsa_menu::state.tracking) {
+        motion = {};
+        return true;
+    }
+    // Quantize positions so subpixel steps accumulate at any integer scale.
+    int px = x/k, py = y/k;
+    if (motion.child != mon->hAmigaWnd || motion.device != device || motion.scale != k) {
+        motion = {mon->hAmigaWnd, device, k, px, py, 0, 0, timeframes - 1};
+        // On entry, line up with a current small hardware pointer. Don't
+        // steer a moving sprite on subsequent frames or assume that a
+        // trainer with no sprite has an absolute cursor.
+        if (!currprefs.cpu_thread && timeframes - wsa_sprite_frame <= 1 &&
+            sprite_0_width == 16 && sprite_0_height == 16) {
+            float dx,dy,mx,my;
+            getfilteroffset(0,&dx,&dy,&mx,&my);
+            if (mx >= 0.5f && my >= 0.5f && mx <= 12 && my <= 12 &&
+                dx >= -4096 && dx <= 4096 && dy >= -4096 && dy <= 4096) {
+                // The render child is uncropped. Convert hires output to
+                // low-res sprite beam units, allowing for sprite fetch delay.
+                motion.dx = coord_native_to_amiga_x(int(x/mx-dx))/2 - 2 - wsa_sprite_x;
+                motion.dy = coord_native_to_amiga_y(int(y/my-dy)) - wsa_sprite_y;
+            }
+        }
+    } else {
+        motion.dx += px-motion.x;
+        motion.dy += py-motion.y;
+        motion.x = px;
+        motion.y = py;
+    }
+    drain();
+    return true;
+}
+
 static HCURSOR preference() {
     wchar_t file[MAX_PATH];
     DWORD len = GetEnvironmentVariableW(L"WSA_CURSOR_FILE", file, MAX_PATH);
@@ -110,8 +180,15 @@ static HCURSOR preference() {
 }
 
 static void show() {
-    HCURSOR cursor = custom ? custom : preferred ? preferred : LoadCursorW(nullptr, IDC_ARROW);
-    if (cursor && GetCursor() != cursor) SetCursor(cursor);
+    hidden = hardware();
+    HCURSOR cursor = hidden ? nullptr : custom ? custom : preferred ? preferred : LoadCursorW(nullptr, IDC_ARROW);
+    if (GetCursor() != cursor) SetCursor(cursor);
+}
+
+static void leave() {
+    motion = {};
+    if (hidden && !GetCursor()) SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    hidden = false;
 }
 
 static void discard(HCURSOR& owned) {
@@ -122,6 +199,8 @@ static void discard(HCURSOR& owned) {
 }
 
 static void reset() {
+    leave();
+    direct = false;
     wsa_hide_pointer.store(false, std::memory_order_relaxed);
     discard(custom);
     discard(preferred);
@@ -134,20 +213,25 @@ static void poll(AmigaMonitor* mon) {
     HWND child = mon->hAmigaWnd;
     if (!child || GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId()) return;
     if (!integrated(mon->monitor_id) || quit_program) {
-        if (next) reset();
+        if (next || hidden || motion.child) reset();
         return;
     }
+    if (!isfocus() || mon->in_sizemove || wsa_menu::state.tracking || !hardware() ||
+        motion.child != child || motion.scale != wsa_controls::scale()) motion = {};
+    drain();
     auto now = GetTickCount64();
     if (now < next) return;
     if (!next) preferred = preference();
     next = now + 24;
     Shape shape{};
     bool hide = false;
-    if (!currprefs.cpu_thread && mousehack_alive() && sprite_0_height > 0 &&
-        sprite_0_height <= 64 && (sprite_0_width == 16 || sprite_0_width == 32 || sprite_0_width == 64)) {
+    direct = false;
+    if (!currprefs.cpu_thread && mousehack_alive()) {
         wsa_menu::Banks banks;
         auto window = wsa_menu::Reader<wsa_menu::Banks>(banks).activeWindow();
-        if (window) {
+        direct = !window;
+        if (window && sprite_0_height > 0 && sprite_0_height <= 64 &&
+            (sprite_0_width == 16 || sprite_0_width == 32 || sprite_0_width == 64)) {
             hide = true;
             shape = sample(banks, window, wsa_controls::scale(), sprite_0_colors);
         }

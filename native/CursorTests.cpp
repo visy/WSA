@@ -20,6 +20,21 @@ uae_u32 sprite_0_colors[4]={0,0x443322,0x556677,0x901234};
 struct {bool picasso_on;} adisplays[1]{};
 int alive=100;
 int mousehack_alive() { return alive; }
+bool inside=false;
+int isfocus() { return inside ? 2 : focus; }
+uae_u32 timeframes=12, wsa_sprite_frame=0;
+int wsa_sprite_x=128, wsa_sprite_y=44;
+void getfilteroffset(int,float* dx,float* dy,float* mx,float* my) {
+    *dx=-31; *dy=50;
+    *mx=*my=wsa_controls::scale()/2.0f;
+}
+int coord_native_to_amiga_x(int x) { return x+184; }
+int coord_native_to_amiga_y(int y) { return y/2+25; }
+int movement[2]{};
+void wsa_mouse_delta(int device, int axis, int delta) {
+    CHECK(device==1 && axis>=0 && axis<2 && delta>=-64 && delta<=64);
+    movement[axis]+=delta;
+}
 #include "cursor.hpp"
 int main() {
     using namespace wsa_cursor;
@@ -30,11 +45,57 @@ int main() {
     CHECK(h);
     AmigaMonitor monitor{{h}};
     monitor.hAmigaWnd=h;
-    auto pump=[&](){next = 1; poll(&monitor);};
+    auto pump=[&](){++timeframes; next = 1; poll(&monitor);};
     CHECK(integrated(0));
     CHECK(!integrated(1));
-    poll(&monitor);
+    CHECK(!move(&monitor,1,100,150)); // Live guest driver still takes absolute input.
+    alive=0;
+    changed_prefs.gfx_monitor[0].gfx_size_win={2256,1728};
+    CHECK(move(&monitor,1,120,180));
+    CHECK(!movement[0] && !movement[1]);
+    for (int i=1;i<=12;++i) CHECK(move(&monitor,1,120+i,180-i));
+    pump();
+    CHECK(movement[0]==2 && movement[1]==-2);
+    CHECK(move(&monitor,1,120,180));
+    pump();
+    CHECK(!movement[0] && !movement[1]);
+    changed_prefs.gfx_monitor[0].gfx_size_win={752,576};
+    CHECK(move(&monitor,1,40,60));
+    focus=0;
+    CHECK(move(&monitor,-1,90,120));
+    focus=1;
+    CHECK(move(&monitor,1,160,50));
+    alive=100;
+    CHECK(!move(&monitor,1,100,150) && !motion.child);
+    currprefs.input_tablet=TABLET_OFF;
+    alive=0;
+    CHECK(!move(&monitor,1,50,60));
+    CHECK(!movement[0] && !movement[1]);
+    currprefs.input_tablet=TABLET_MOUSEHACK;
+    alive=100;
+    pump();
     CHECK(wsa_hide_pointer && !custom);
+    // A heartbeat without an active Intuition window is a hardware game.
+    put(lib+52,0); pump();
+    CHECK(!wsa_hide_pointer && hardware());
+    focus=0; inside=true;
+    show(); CHECK(!GetCursor());
+    wsa_sprite_frame=timeframes;
+    CHECK(move(&monitor,1,45+2*143,88+2*72));
+    CHECK(movement[0]==64 && movement[1]==64);
+    pump(); pump();
+    CHECK(movement[0]==143 && movement[1]==72);
+    leave(); CHECK(GetCursor()==LoadCursorW(nullptr,IDC_ARROW) && !motion.child);
+    inside=false; focus=1;
+    show(); CHECK(!GetCursor());
+    auto resize=LoadCursorW(nullptr,IDC_SIZEWE);
+    SetCursor(resize); leave(); CHECK(GetCursor()==resize);
+    CHECK(move(&monitor,1,40,60));
+    CHECK(move(&monitor,1,40,68));
+    CHECK(movement[0]==143 && movement[1]==76);
+    put(lib+52,win); pump(); show();
+    CHECK(wsa_hide_pointer && !hardware() && GetCursor()==LoadCursorW(nullptr,IDC_ARROW));
+    CHECK(!move(&monitor,1,150,180));
     constexpr U image=0x2000;
     put(win+74,image);
     mem[win+78]=8; mem[win+79]=16; mem[win+80]=0xfd; mem[win+81]=0xfe;

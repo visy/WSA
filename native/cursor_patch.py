@@ -58,6 +58,14 @@ anchor = 'if (mousehack_alive()) {\n\t\t\t\treleasecapture(mon);'
 code = insert(code, anchor, anchor.replace('mousehack_alive()', 'wsa_cursor::integrated(mon->monitor_id) || mousehack_alive()'))
 anchor = 'if (!mouseactive && !gui_active && (!mousehack_alive()'
 code = insert(code, anchor, anchor.replace('!mouseactive', '!mouseactive && !wsa_cursor::integrated(mon->monitor_id)'))
+anchor = 'if (wm < 0 && (istablet || currprefs.input_tablet >= TABLET_MOUSEHACK)) {'
+code = insert(code, anchor, '''if (!istablet && wsa_cursor::move(mon, wm, mx, my)) return 0;
+            ''' + anchor)
+anchor = 'case WM_MOUSELEAVE:\n\t\tmouseinside = false;'
+code = insert(code, anchor, anchor + '\n\t\twsa_cursor::leave();')
+for anchor in ('case WM_KILLFOCUS:\n\t\t//write_log(_T("killfocus\\n"));',
+               'case WM_WINDOWPOSCHANGED:\n\t{\n\t\tWINDOWPOS *wp = (WINDOWPOS*)lParam;'):
+    code = insert(code, anchor, anchor + '\n\t\twsa_cursor::motion = {};')
 anchor = 'case WM_SETCURSOR:\n\t{\n\t\tif ((HWND)wParam == mon->hAmigaWnd && currprefs.input_tablet > 0'
 code = insert(code, anchor, anchor.replace('\n\t\tif', '''
         if ((HWND)wParam == mon->hAmigaWnd && wsa_cursor::integrated(mon->monitor_id)) {
@@ -71,6 +79,38 @@ code = insert(code, anchor, anchor.replace('\n', '\n\t\tif (!mon->monitor_id) ws
 
 reader = win / 'intuition.hpp'
 access = cursor_reader(reader)
+
+# Keep the normal mapping, speed, recording and playback path. Only WSA's
+# explicit hardware deltas bypass the mousehack relative-input filter.
+input_file = src / 'inputdevice.cpp'
+events = input_file.read_text(encoding='utf-8')
+signature = 'void setmousestate (int mouse, int axis, int data, int isabs)'
+events = insert(events, signature, 'static void mouse_event_impl(int mouse, int axis, int data, int isabs, bool hardware)')
+anchor = '// eat relative movements while in mousehack mode\n\t\tif (currprefs.input_tablet == TABLET_MOUSEHACK && mousehack_alive() && axis < 2)'
+events = insert(events, anchor, anchor.replace('if (', 'if (!hardware && '))
+anchor = 'int getmousestate (int joy)'
+events = insert(events, anchor, signature + '''
+{
+    mouse_event_impl(mouse, axis, data, isabs, false);
+}
+void wsa_mouse_delta(int device, int axis, int delta)
+{
+    mouse_event_impl(device, axis, delta, 0, true);
+}
+
+''' + anchor)
+input_file.write_bytes(events.encode('utf-8'))
+
+custom = src / 'custom.cpp'
+chips = custom.read_text(encoding='utf-8')
+anchor = 'uae_u32 sprite_0_colors[4];'
+chips = insert(chips, anchor, anchor + '\nint wsa_sprite_x, wsa_sprite_y;\nuae_u32 wsa_sprite_frame;')
+anchor = 'sprite_0 = s->pt;'
+chips = insert(chips, anchor, anchor + '''
+    wsa_sprite_x = (s->pos & 255) * 2 + (s->ctl & 1);
+    wsa_sprite_y = s->vstart;
+    wsa_sprite_frame = timeframes;''')
+custom.write_bytes(chips.encode('utf-8'))
 
 # Remove only the two colour bits of the non-attached Intuition pointer.
 # Do this at colour lookup, leaving sprite DMA and collision tests intact.
