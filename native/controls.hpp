@@ -5,12 +5,15 @@
 #include "scale.hpp"
 
 extern bool wsa_gamepad(int index);
+extern void wsa_drive_sound(bool enabled);
 
 namespace wsa_controls {
+namespace prefs = wsa_preferences;
 constexpr UINT windowsMouse = 0xb000, keyboardMouse = 0xb010, rawMouse = 0xb020;
 constexpr UINT keypad = 0xb030, fullView = 0xb040, functionKeys = 0xb050, floppyTurbo = 0xb060;
 constexpr UINT scaleDpi = 0xb070, scaleFit = 0xb080, toggleDisplay = 0xb090;
-constexpr UINT nextScale = 0xb0a0;
+constexpr UINT nextScale = 0xb0a0, lockCursor = 0xb0b0, driveLeds = 0xb0c0;
+constexpr UINT hideFullscreen = 0xb0d0, driveSounds = 0xb0e0;
 constexpr UINT scaleBase = 0xb100, padBase = 0xb200;
 constexpr const wchar_t* fullProperty = L"WSA.FullScreenView";
 
@@ -22,6 +25,9 @@ struct State {
     LONG_PTR style = 0;
     HMENU detached = nullptr;
     std::wstring pads[MAX_INPUT_DEVICES];
+    bool confined = false, released = false;
+    RECT clip{};
+    ULONGLONG checkClip = 0;
 };
 static State state;
 static bool full = false, functionMode = false;
@@ -30,6 +36,66 @@ static bool padsChanged = true, keypadChosen = false;
 static std::wstring chosenPad;
 
 static int scale() { return wsa_scale::current(); }
+
+static bool hideHost() {
+    return state.owner && prefs::enabled(prefs::hideFullscreen) && wsa_scale::borderless(state.owner);
+}
+
+// ClipCursor is shared by the desktop. Never undo another application's
+// clipping rectangle or change the selected Amiga input device.
+static void unclip() {
+    RECT current{};
+    if (state.confined && GetClipCursor(&current) && EqualRect(&current,&state.clip))
+        ClipCursor(nullptr);
+    state.confined = false;
+    state.checkClip = 0;
+}
+
+static void release() {
+    if (!prefs::enabled(prefs::lock) || !state.owner || GetForegroundWindow()!=state.owner) return;
+    state.released=true;
+    unclip();
+    if (mouseactive) setmouseactive(0,0);
+}
+
+static void confine(AmigaMonitor* mon) {
+    HWND h=state.owner;
+    if (!prefs::enabled(prefs::lock) || state.released || !h || GetForegroundWindow()!=h ||
+        quit_program || mon->in_sizemove || wsa_menu::state.tracking || !IsWindowVisible(h) ||
+        !IsWindowEnabled(h) || IsIconic(h)) {
+        unclip();
+        return;
+    }
+    // Raw scan codes also handle short chords and physical right Alt.
+    // Do not mistake Windows' synthesized Ctrl+AltGr for the shortcut.
+    if ((GetAsyncKeyState(VK_CONTROL)&0x8000) && (GetAsyncKeyState(VK_LMENU)&0x8000)) {
+        release();
+        return;
+    }
+    // Let WinUAE own the clip while a raw mouse has native capture.
+    // Its integrated mouse can be active without a clip.
+    if (mon_cursorclipped) {
+        state.confined=false;
+        return;
+    }
+    auto now=GetTickCount64();
+    if (now<state.checkClip) return;
+    RECT area{}, current{};
+    if (!wsa_frame::visible(mon,area) || area.right-area.left<8 || area.bottom-area.top<8) {
+        unclip();
+        return;
+    }
+    state.checkClip=now+32;
+    if (state.confined && EqualRect(&area,&state.clip) && GetClipCursor(&current) &&
+        EqualRect(&current,&area)) return;
+    if (ClipCursor(&area)) {
+        state.clip=area;
+        state.confined=true;
+    } else {
+        unclip();
+        state.checkClip=now+500;
+    }
+}
 
 static int windowsMouseIndex() {
     const int count = inputdevice_get_device_total(IDTYPE_MOUSE);
@@ -62,6 +128,8 @@ static void populate() {
     if (mouse > 0)
         item(rawMouse, L"&Raw mouse (capture)", port0 == JSEM_MICE);
     item(keyboardMouse, L"&Keyboard mouse  \u00b7  arrows, R Ctrl / R Shift", port0 == JSEM_KBDLAYOUT + 1);
+    item(lockCursor, L"&Lock cursor in window  \u00b7  Ctrl+Alt to release", prefs::enabled(prefs::lock));
+    item(hideFullscreen, L"&Hide Windows pointer in fullscreen", prefs::enabled(prefs::hideFullscreen));
     separator();
     item(0, L"Joystick  \u00b7  Amiga port 2");
     item(keypad, L"&Numpad joystick  \u00b7  4 6 8 2, fire 0 or 5", port1 == JSEM_KBDLAYOUT);
@@ -96,8 +164,11 @@ static void populate() {
     }
     separator();
     item(toggleDisplay,L"&Fullscreen\tAlt+Enter", wsa_scale::borderless(state.owner));
-    item(floppyTurbo, L"&Turbo floppy reads", changed_prefs.floppy_speed == 0);
     item(fullView, L"Show &full Amiga screen", GetPropW(state.owner, fullProperty) != nullptr);
+    separator();
+    item(floppyTurbo, L"&Turbo floppy reads", changed_prefs.floppy_speed == 0);
+    item(driveLeds, L"Show drive L&EDs", prefs::enabled(prefs::leds));
+    item(driveSounds, L"Floppy drive &sounds", prefs::enabled(prefs::sounds));
     separator();
     item(0, L"Insert / Home  \u00b7  Left / Right Amiga");
     item(0, L"Page Down  \u00b7  Help");
@@ -114,6 +185,10 @@ static bool accelerator(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!state.owner || hwnd != state.owner) return false;
+    if (msg==WM_KILLFOCUS || msg==WM_ENTERMENULOOP || msg==WM_ENTERSIZEMOVE ||
+        msg==WM_DESTROY || msg==WM_NCDESTROY || (msg==WM_ACTIVATE && LOWORD(wp)==WA_INACTIVE) ||
+        (msg==WM_ACTIVATEAPP && !wp) || (msg==WM_ENABLE && !wp) ||
+        (msg==WM_SIZE && wp==SIZE_MINIMIZED)) unclip();
     if (accelerator(hwnd,msg,wp,lp)) return true;
     if (msg == WM_NCDESTROY) {
         RemovePropW(hwnd, fullProperty);
@@ -130,7 +205,7 @@ static bool message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DefWindowProcW(hwnd, msg, wp, lp);
             return true;
         }
-        if ((id >= windowsMouse && id <= nextScale) ||
+        if ((id >= windowsMouse && id <= driveSounds) ||
             (id > scaleBase && id <= scaleBase + 5*16) ||
             (id >= padBase && id < padBase + 16*MAX_INPUT_DEVICES)) {
             state.pending = id;
@@ -185,6 +260,15 @@ static void apply(UINT id, bool automatic = false) {
     if (id == floppyTurbo) {
         changed_prefs.floppy_speed = changed_prefs.floppy_speed == 0 ? 100 : 0;
         set_config_changed();
+        prefs::set(prefs::turbo, changed_prefs.floppy_speed == 0);
+        return;
+    }
+    if (id == lockCursor || id == driveLeds || id == hideFullscreen || id == driveSounds) {
+        auto key = id==lockCursor ? prefs::lock : id==driveLeds ? prefs::leds :
+                   id==hideFullscreen ? prefs::hideFullscreen : prefs::sounds;
+        prefs::set(key,!prefs::enabled(key));
+        if (key==prefs::lock) state.released=false;
+        if (key==prefs::sounds) wsa_drive_sound(prefs::enabled(key));
         return;
     }
     if (id == functionKeys) {
@@ -260,12 +344,16 @@ static void selectPad() {
 
 static void poll(AmigaMonitor* mon) {
     static const bool enabled = wsa_portable();
-    if (!enabled || !mon->hMainWnd || isfullscreen() != 0) return;
+    if (!enabled || !mon->hMainWnd || isfullscreen() != 0) {
+        if (state.confined) unclip();
+        return;
+    }
     if (padsChanged) {
         padsChanged = false;
         selectPad();
     }
     if (state.owner != mon->hMainWnd) {
+        unclip();
         HMENU system = GetSystemMenu(mon->hMainWnd, FALSE);
         if (!system) return;
         HMENU menu = CreatePopupMenu();
@@ -278,6 +366,7 @@ static void poll(AmigaMonitor* mon) {
         InsertMenuW(system, 1, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
         state.owner = mon->hMainWnd;
         state.menu = menu;
+        if (prefs::enabled(prefs::sounds)) wsa_drive_sound(true);
         if (full) SetPropW(state.owner, fullProperty, reinterpret_cast<HANDLE>(1));
         populate();
     }
@@ -287,7 +376,12 @@ static void poll(AmigaMonitor* mon) {
         if (command==toggleDisplay) toggleScreen(mon);
         else apply(command);
     }
+    confine(mon);
 }
+}
+
+void wsa_unlock_cursor() {
+    wsa_controls::release();
 }
 
 // Input backends also report the physical Return key to the guest. Keep

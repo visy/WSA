@@ -67,23 +67,29 @@ In **HippoPlayer**, choose **Add** to open the file requester and select a modul
 
 **Maximize** sizes the window itself to the largest integer scale that fits the monitor's work area. The picture fills the client without padding. **Alt+Enter** uses the entire monitor in a borderless window, centering the integer-scaled picture with padding where needed. Restore the window or press Alt+Enter again to return to the previous scale. These temporary views preserve the program's saved scale.
 
-Right-click the title bar or press Alt+Space, then choose **Amiga (WSA)**. Controls apply to this window. Explicit scale choices also persist for the next launch of the same program or disk.
+Right-click the title bar or press **Alt+Space**, then choose **Amiga (WSA)**. WSA remembers cursor locking, fullscreen pointer hiding, drive LEDs, floppy sounds and Turbo floppy reads for each game or application.
 
 | Control | Function |
 |---|---|
 | Windows mouse | Amiga port 1. In hardware games the Windows pointer hides over the game and returns as you leave. The game draws its own arrow or highlights menu options. No capture click is needed. Intuition applications use absolute coordinates and support SetPointer images and a preferred .cur or .ani file. |
 | Raw mouse, keyboard mouse | Use relative capture for games, or arrows with Right Ctrl and Right Shift for buttons. The middle mouse button releases capture. |
+| Lock cursor in window | Keep the cursor inside the visible Amiga picture while this window is active. **Ctrl+Alt** releases it temporarily. Click the picture to lock again, or uncheck this option to leave it unlocked on future launches. |
+| Hide Windows pointer in fullscreen | Hide the Windows pointer over the picture and margins in Alt+Enter fullscreen. The guest can still draw its own pointer. |
 | Gamepad or numpad | WSA automatically connects an available joystick or gamepad to port 2, including on hot-plug. Choose a specific device or the numpad to override this for the session. With no pad, use numpad 4, 6, 8, 2 to move and 0 or 5 to fire. |
 | Insert, Home, Page Down | Left Amiga, Right Amiga and Help. Optionally map F9/F10 to the two Amiga keys. Ctrl+letter activates an unambiguous matching native menu shortcut. |
 | Use Windows display scale | Follow this monitor's DPI. Start at 2× for 100%, 3× for 125–150% and 4× for 175–200%. The result rounds up to whole pixels and shrinks if needed to fit the work area. |
 | Integer scale fit to screen | Take the largest whole-pixel step that fits the active guest client plus native frame and menus inside the current monitor's work area, up to 21×. |
 | ×2 caption button or Next integer scale | The label shows the current scale. Click to advance one step through all fitting integers, up to 21×, then wrap to 1×. If the title bar is too narrow for a fourth button, use Alt+Space and choose Amiga (WSA) → Next integer scale. |
 | 1× to 5× | Lock a fixed scale independent of Windows DPI. |
-| Turbo floppy reads | Toggle fast DMA on standard floppy images in this window. Turn it off before retrying a timing-sensitive loader. |
+| Turbo floppy reads | Override the default floppy timing for this path. Turn it off before retrying a timing-sensitive loader. |
+| Show drive LEDs | Show a click-through panel at the bottom right of the picture. Green indicates a spinning floppy, blue a hard drive read, orange a write and gray an idle drive. |
+| Floppy drive sounds | Play WinUAE's built-in A500 drive sounds during floppy activity. |
 | Show full Amiga screen | Reveal the full guest framebuffer to access another guest window, custom control or original menu. Alt+Enter separately controls whether the Windows window fills the monitor. |
 | F12 | Advanced WinUAE configuration for this session. |
 
-The launcher defaults to Windows display scale. Enable **Display → Fit to screen at an integer scale by default** for programs without a saved scale. The system menu remembers each explicit mode immediately, including Windows display scale. Preferences follow the resolved program or disk path, independently of its changing Intuition title. Moving a program to another path gives it a new preference. The small files are under `%LOCALAPPDATA%\AmigaSubsystem\WindowScales`. Fit can need a large D3D surface for a small client on a high-resolution monitor. Use a fixed factor if GPU memory is limited.
+The five mouse and drive options follow the full path of the file you opened. Two copies of an ADF or LHA in different folders have independent settings. Replacing an LHA at the same path keeps its settings even if the extracted files change. WSA stores these choices in `%LOCALAPPDATA%\AmigaSubsystem\LaunchOptions`. Turbo inherits the General tab setting until you change it in the Amiga menu. The other four options start off.
+
+The launcher defaults to Windows display scale. Enable **Display → Fit to screen at an integer scale by default** for programs without a saved scale. The system menu remembers each explicit mode immediately, including Windows display scale. Scale follows the resolved program or disk path, independently of its changing Intuition title. The small files are under `%LOCALAPPDATA%\AmigaSubsystem\WindowScales`. Fit can need a large D3D surface for a small client on a high-resolution monitor. Use a fixed factor if GPU memory is limited.
 
 A read-only Intuition snapshot supplies native titles and menus. The compositor clips the active standard window to its client rectangle using its real border fields. Its mouse coordinates stay relative to the original rendering surface. The per-launch Windows frame follows the active guest window. Secondary windows within the same machine do not have independent Windows handles. Guest-drawn gadgets, requesters and custom screens can still show Amiga artwork. Menu items without a unique keyboard command remain available via the original guest menu. Direct hardware programs may continue to draw and capture their own pointer.
 

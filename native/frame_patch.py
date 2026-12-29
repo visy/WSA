@@ -9,8 +9,12 @@ host = win/'win32.cpp'
 text = host.read_text(encoding="utf-8")
 text = insert(text, '#include "wsa_menu.hpp"', '#include "wsa_menu.hpp"\n#include "wsa_frame.hpp"')
 anchor = '#include "wsa_controls.hpp"'
-text = insert(text, anchor, anchor + '\n#include "wsa_scale_button.hpp"')
-text = insert(text, 'wsa_menu::poll(&AMonitors[0]);', 'wsa_menu::poll(&AMonitors[0]);\n\twsa_frame::poll(&AMonitors[0]);\n\twsa_button::poll(AMonitors[0].hMainWnd);')
+text = insert(text, anchor, anchor + '\n#include "wsa_scale_button.hpp"\n#include "wsa_drive_leds.hpp"')
+anchor = 'wsa_menu::poll(&AMonitors[0]);'
+text = insert(text, anchor, anchor + '''
+    wsa_frame::poll(&AMonitors[0]);
+    wsa_button::poll(AMonitors[0].hMainWnd);
+    wsa_leds::poll(&AMonitors[0], wsa_portable() && wsa_preferences::enabled(wsa_preferences::leds));''')
 anchor = 'if (wsa_controls::message(hWnd, message, wParam, lParam)) return 0;'
 text = insert(text, anchor, anchor + '\n\tif (message == WM_WINDOWPOSCHANGED) wsa_button::sync(hWnd);')
 # Don't reconfigure the swap chain to the cropped parent size on a title-bar drag.

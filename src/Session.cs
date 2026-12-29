@@ -25,9 +25,8 @@ internal sealed class Session
 
     internal Session(string dataRoot, Settings options, string source, bool boot, Model model,
                      IReadOnlyList<Mounted> mounted, string? firmware = null, IReadOnlyList<string>? disks = null,
-                     string? diskTool = null)
+                     string? diskTool = null, string? launchPath = null)
     {
-        settings = options;
         string file = Path.GetFullPath(source);
         Mounts.CheckPath(file);
         if (!File.Exists(file) || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
@@ -45,6 +44,10 @@ internal sealed class Session
         Root = Directory.CreateDirectory(Path.Combine(dataRoot, "Sessions", Guid.NewGuid().ToString("N"))).FullName;
         try
         {
+            Start = new ProcessStartInfo(options.Engine) { UseShellExecute = false, WorkingDirectory = Root };
+            // Select the effective floppy timing before configuring the
+            // machine, warp delay and hardware-specific boot checkpoint.
+            settings = LaunchOptions.Configure(dataRoot, Start, launchPath ?? source, options);
             firmware ??= Path.Combine(Settings.InstallDir, "firmware");
             Hardware(model, boot, file, firmware, diskTool!=null);
             if (boot)
@@ -58,7 +61,6 @@ internal sealed class Session
             // a real WinUAE root prevents a null ini_data on a clean first start.
             File.WriteAllText(Path.Combine(Root, "session.ini"),
                 "[WinUAE]\r\nVersion=WinUAE 6.1.1\r\n", new UTF8Encoding(true));
-            Start = new ProcessStartInfo(settings.Engine) { UseShellExecute = false, WorkingDirectory = Root };
             foreach (var arg in new[] { "-ini", Path.Combine(Root,"session.ini"), "-nobootlog", "-f", Config, "-G" })
                 Start.ArgumentList.Add(arg);
             foreach (string key in new[]{"WSA_BOOT_SAVE","WSA_BOOT_READY","WSA_BOOT_LOAD","WSA_BOOT_FAILED","WSA_WARP_APP","WSA_WARP_DISK","WSA_FLUX_TOOL","WSA_TEST_UNGATED"})
@@ -88,8 +90,7 @@ internal sealed class Session
                     throw new IOException("Choose a Windows cursor file.");
                 Start.Environment["WSA_CURSOR_FILE"] = settings.CursorFile;
             }
-            string appId = "WSA.Amiga.P" +
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.ToUpperInvariant())))[..20];
+            string appId = LaunchOptions.AppId(file);
             Start.Environment["WSA_APP_ID"] = appId;
             WindowScale.Configure(dataRoot,Start,appId,settings.FitByDefault);
         }

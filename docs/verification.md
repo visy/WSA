@@ -14,6 +14,9 @@ $check = '.\tests\bin\Release\net8.0-windows\Tests.exe'
 & $check --window work\demo\WindowTest open 25 --test-maximize
 & $check --window work\demo\FirstLight.adf boot 25 --test-maximize
 & $check --window work\demo\FirstLight.adf boot 35 --test-button
+$options = [guid]::NewGuid().ToString()
+& $check --window work\demo\FirstLight.adf boot 25 --test-options --reuse $options
+& $check --window work\demo\FirstLight.adf boot 25 --test-options --reuse $options
 $cache = [guid]::NewGuid().ToString()
 & $check --window work\demo\FirstLight.adf boot 8 --reuse $cache
 & $check --window media\staged\Fizzleboot\Fizzleboot\Fizzleboot.adf boot 8 --reuse $cache --expect-restore
@@ -32,6 +35,8 @@ Use your own local path in place of the sample drive. Omit `-Offline` if you nee
 | Native host | 46 unregistered Explorer menu checks, COM lifetime and 12 test-process dispatches passed. A simulated registry covers install, repair, relocation, removal and rollback. |
 | ADF defaults | The registered Windows Shell selected Autoboot for FirstLight and a copy with the AmigaDOS root block cleared. Both launched WinUAE with the selected image write-protected in DF0. A blank ADF kept Mount as its default. These checks used Shell APIs. |
 | Settings | The layout harness rendered all four tabs at 96 to 240 DPI and after returning to 96 DPI. It checks for overlapping controls and clipped labels at default and minimum sizes. |
+| Per-path controls | Reopened FirstLight.adf and HippoPlayer.lha after toggling the menu options. Checked original drive timing on relaunch, observed DF0 motor and HD idle indicators, verified LED bounds in windowed and fullscreen modes and confirmed A500 sample initialization and shutoff. Launcher tests cover independent ADF paths, identical LHA copies and replacement archives. Speaker output needs a listening check. |
+| Cursor lock | Native tests simulated desktop clipping, Ctrl+Alt, menu suspension, negative monitor coordinates, loss of foreground and clip failure. Windows denied desktop clipping in the test environment. The cursor test used real Win32 cursor handles to verify fullscreen hiding and restoration. |
 | Maximize and fullscreen | On a 4096×2160 monitor, FirstLight maximized to a 3200×2000 client. Alt+Enter put that same picture at (448, 80) on a borderless monitor-sized surface. Both FirstLight and WindowTest returned to their original 2× crop and position without rewriting their preferences. |
 | HippoPlayer 2.45 | Sent mouse motion and button messages to the test process's render child at 5×. Eject retained the player and Add opened the guest file requester. A diagnostic readback of the D3D11 buffer contained the expected four colors, including gray #999999 and muted blue #6688BB. No audio or desktop color-management test. |
 | OFS, FFS, RDB | Synthetic disk geometry, recovery, corruption, extraction and simulated drive lifecycle tests passed. The managed shell denied live inspection of DOS device letters. |
@@ -55,6 +60,8 @@ The read-only survey validated every CRC across 2,252 LHAs and 103,245 entries. 
 
 ## Manual desktop checks
 
+- Turn on **Lock cursor in window** and move against each edge. Press Ctrl+Alt, leave the window, click back in and switch to another application. Repeat in fullscreen with **Hide Windows pointer in fullscreen** checked. Reopen the same disk to check the saved choices.
+- With **Show drive LEDs** and **Floppy drive sounds** enabled, listen during a floppy seek. Disable the sounds and check that the LEDs and guest audio continue.
 - Enable Explorer integration and press Enter on the included `WindowTest`. Check Alt+Tab, title-bar drag, different monitor DPIs, Alt+Space, 1× to 5× and the full-screen-view toggle. Try an ordinary Windows document afterward.
 - Double-click FirstLight.adf in Explorer and verify the Copper display. Close the guest and repeat with Enter. Right-click the image and choose **Mount Amiga disk**. Check the mapped letter, run Hello, edit the mirror ReadMe and eject. Mount again to verify persistence. Compare the original image hash before and after.
 - Open two applications, play a module you own in HippoPlayer and switch focus. Confirm background sound, pointer hot spots, text entry and that the other app does not receive keyboard input.

@@ -64,19 +64,23 @@ static ULONGLONG next;
 static Region candidate{};
 static constexpr const wchar_t* prop = L"WSA.ClientClip";
 
-// The full render surface is still the origin for WinUAE's mouse mapping.
-// Confine captured input to the visible portion, excluding the letterbox.
-static void clipmouse(AmigaMonitor* mon) {
-    if (!child || mon->hAmigaWnd!=child || !GetPropW(mon->hMainWnd,prop)) return;
-    RECT client{},clip{};
-    if (!GetClientRect(mon->hMainWnd,&client)) return;
+// Visible pixels in screen coordinates, excluding the crop and letterbox.
+static bool visible(AmigaMonitor* mon, RECT& out) {
+    RECT client{},surface{};
+    if (!child || mon->hAmigaWnd!=child || !GetClientRect(mon->hMainWnd,&client) ||
+        !GetWindowRect(child,&surface)) return false;
     MapWindowPoints(mon->hMainWnd,nullptr,reinterpret_cast<POINT*>(&client),2);
     if (mask.w) {
-        RECT area{mask.x,mask.y,mask.x+mask.w,mask.y+mask.h};
-        MapWindowPoints(child,nullptr,reinterpret_cast<POINT*>(&area),2);
-        if (!IntersectRect(&client,&client,&area)) return;
+        surface = {mask.x,mask.y,mask.x+mask.w,mask.y+mask.h};
+        MapWindowPoints(child,nullptr,reinterpret_cast<POINT*>(&surface),2);
     }
-    if (IntersectRect(&clip,&client,&mon->amigawinclip_rect)) mon->amigawinclip_rect=clip;
+    return IntersectRect(&out,&client,&surface) != FALSE;
+}
+
+static void clipmouse(AmigaMonitor* mon) {
+    RECT area{},clip{};
+    if (GetPropW(mon->hMainWnd,prop) && visible(mon,area) &&
+        IntersectRect(&clip,&area,&mon->amigawinclip_rect)) mon->amigawinclip_rect=clip;
 }
 
 static bool setmask(HWND render, Region area) {

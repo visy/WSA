@@ -33,7 +33,7 @@ internal static class WindowRun
     [DllImport("user32.dll",SetLastError=true,ExactSpelling=true)]
     static extern nint SendMessageTimeoutW(nint hwnd,uint message,nuint w,nint l,uint flags,uint timeout,out nuint result);
 
-    static bool OwnedButton(Process child,nint hwnd,nint button)
+    static bool OwnedPopup(Process child,nint hwnd,nint button)
     {
         const uint GW_OWNER=4;
         return button!=0 && IsWindowVisible(button) && GetWindow(button,GW_OWNER)==hwnd &&
@@ -51,7 +51,7 @@ internal static class WindowRun
         {
             button=FindWindowExW(0,button,"WSA.ScaleButton",null);
             if (button==0) break;
-            if (!OwnedButton(child,hwnd,button) || !GetWindowRect(button,out var box)) continue;
+            if (!OwnedPopup(child,hwnd,button) || !GetWindowRect(button,out var box)) continue;
             var label=new StringBuilder(32);
             GetWindowTextW(button,label,label.Capacity);
             report=$"button '{label}' at ({box.Left},{box.Top}) {box.Right-box.Left}x{box.Bottom-box.Top}";
@@ -78,13 +78,39 @@ internal static class WindowRun
     static void ClickScaleButton(Process child,nint hwnd,nint button)
     {
         const uint BM_CLICK=0x00f5, SMTO_ABORTIFHUNG=2;
-        if (!OwnedButton(child,hwnd,button))
+        if (!OwnedPopup(child,hwnd,button))
             throw new InvalidOperationException("The emulator no longer owns its scale button.");
         if (SendMessageTimeoutW(button,BM_CLICK,0,0,SMTO_ABORTIFHUNG,2000,out _)==0)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    static void ScaleCommand(Process child,nint hwnd,nuint command)
+    static bool DrivePanel(Process child,nint hwnd,nint render,out string status)
+    {
+        status="";
+        nint panel=0;
+        for (int i=0;i<128;i++)
+        {
+            panel=FindWindowExW(0,panel,"WSA.DriveLEDs",null);
+            if (panel==0) break;
+            if (!OwnedPopup(child,hwnd,panel) || !GetWindowRect(panel,out var box)) continue;
+            var title=new StringBuilder(128);
+            GetWindowTextW(panel,title,title.Capacity);
+            status=title.ToString();
+            GetClientRect(hwnd,out var area);
+            MapWindowPoints(hwnd,0,ref area,2);
+            if (ClipRegion(render,out var mask)>1)
+            {
+                MapWindowPoints(render,0,ref mask,2);
+                area=mask;
+            }
+            return (status.Contains("DF0") || status.Contains("HD")) &&
+                box.Left>=area.Left && box.Top>=area.Top && box.Right<=area.Right &&
+                box.Bottom<=area.Bottom && box.Bottom>box.Top && box.Right>box.Left;
+        }
+        return false;
+    }
+
+    static void SystemCommand(Process child,nint hwnd,nuint command)
     {
         const uint WM_SYSCOMMAND=0x0112;
         if (hwnd==0 || GetWindowThreadProcessId(hwnd,out uint owner)==0 || owner!=child.Id)
@@ -104,7 +130,7 @@ internal static class WindowRun
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    static string ReadScale(string path)
+    static string ReadPreference(string path)
     {
         try { return File.ReadAllText(path).Trim(); }
         catch (IOException) { return ""; } // Not written yet, or in the middle of replacement.
@@ -197,7 +223,8 @@ internal static class WindowRun
         if (args.Contains("--shared")) settings=settings with { ShareWithDisks=true };
         if (args.Contains("--original")) settings=settings with { TurboFloppy=false };
         if (args.Contains("--cold")) settings=settings with { QuickBoot=false };
-        var s = new Session(root,settings,plan.File,plan.Boot,plan.Model,[],firmware,plan.Disks,plan.DiskTool);
+        var s = new Session(root,settings,plan.File,plan.Boot,plan.Model,[],firmware,plan.Disks,plan.DiskTool,
+            launchPath:args[index+1]);
         bool testScale=args.Contains("--test-scale"), testMax=args.Contains("--test-maximize");
         bool testButton=args.Contains("--test-button"), wrapped=false;
         int targetScale=2, buttonLimit=0, buttonSamples=0;
@@ -207,13 +234,24 @@ internal static class WindowRun
         if (hip) s.Start.Environment["WSA_SCALE_MODE"]="5";
         bool northSouth=args.Contains("--test-north-south"), trainer=args.Contains("--test-wonderboy");
         bool testMouse=northSouth || trainer;
+        bool testOptions=args.Contains("--test-options");
+        int optionStep=0;
+        s.Start.Environment.TryGetValue("WSA_OPTIONS_PATH",out var savedOptions);
+        string optionPath=savedOptions ?? "";
+        bool optionsPassed=false;
+        bool restored=s.Start.Environment["WSA_OPTIONS"]=="0-111";
+        if (testOptions && (!Path.IsPathFullyQualified(optionPath) ||
+            (!restored && s.Start.Environment["WSA_OPTIONS"]!="-----") ||
+            !File.ReadAllLines(s.Config).Contains(restored ? "floppy_speed=100" : "floppy_speed=0")))
+            throw new InvalidOperationException("Run the options test twice with a fresh --reuse ID and default timing.");
         GameMouse? mouse=null;
         int mouseScale=2, scaleArg=Array.IndexOf(args,"--mouse-scale");
         if (scaleArg>=0 && (!testMouse || scaleArg+1>=args.Length ||
             !int.TryParse(args[scaleArg+1],out mouseScale) || mouseScale is <1 or >21))
             throw new ArgumentException("Use --mouse-scale 1 through 21 with --test-north-south or --test-wonderboy.");
         if ((testMax && testScale) || (testButton && (testScale || testMax || hip)) ||
-            (testMouse && (testScale || testMax || testButton || hip)) || (northSouth && trainer))
+            (testMouse && (testScale || testMax || testButton || hip)) || (northSouth && trainer) ||
+            (testOptions && (testMouse || testScale || testMax || testButton || hip)))
             throw new ArgumentException("Run each window interaction test separately.");
         if (testMouse)
         {
@@ -230,7 +268,7 @@ internal static class WindowRun
         int maxStep=0, stable=0, originalMenuCount=0;
         Rect original=default, originalSurface=default;
         (bool,DateTime,string) Persistence() =>
-            (File.Exists(scalePath),File.GetLastWriteTimeUtc(scalePath),ReadScale(scalePath));
+            (File.Exists(scalePath),File.GetLastWriteTimeUtc(scalePath),ReadPreference(scalePath));
         var initialPreference=testMax ? Persistence() : default;
         bool untouched=true;
         Console.WriteLine($"{plan.Model} {s.Title}, {plan.Disks.Count} disks, {s.Config}");
@@ -273,6 +311,34 @@ internal static class WindowRun
                     if(name.ToString().Contains("statusbar",StringComparison.OrdinalIgnoreCase))bar=true;
                     return true;
                 },0);
+                if (testOptions)
+                {
+                    if (render==0) continue;
+                    bool leds=DrivePanel(child,hwnd,render,out var status);
+                    string saved=ReadPreference(optionPath);
+                    desc+=$" / options {saved} / LEDs {status}";
+                    if (last!=desc) { Console.WriteLine(desc); last=desc; }
+                    if (!restored)
+                    {
+                        if (optionStep==0 && !leds) SystemCommand(child,hwnd,0xb060);
+                        else if (optionStep==1 && saved=="0----") SystemCommand(child,hwnd,0xb0e0);
+                        else if (optionStep==2 && saved=="0---1") SystemCommand(child,hwnd,0xb0d0);
+                        else if (optionStep==3 && saved=="0--11") SystemCommand(child,hwnd,0xb0c0);
+                        else if (optionStep==4 && saved=="0-111" && leds) {optionsPassed=true; break;}
+                        else continue;
+                    }
+                    else
+                    {
+                        if (optionStep==0 && leds) AltEnter(child,hwnd);
+                        else if (optionStep==1 && ClipRegion(render,out _)>1 && leds) AltEnter(child,hwnd);
+                        else if (optionStep==2 && ClipRegion(render,out _)==0 && leds) SystemCommand(child,hwnd,0xb0e0);
+                        else if (optionStep==3 && saved=="0-110") SystemCommand(child,hwnd,0xb0c0);
+                        else if (optionStep==4 && saved=="0-010" && !leds && status=="") {optionsPassed=true; break;}
+                        else continue;
+                    }
+                    ++optionStep;
+                    continue;
+                }
                 if (testButton)
                 {
                     if (render==0 || !GetWindowRect(hwnd,out var frame) || !GetClientRect(render,out var raster))
@@ -282,7 +348,7 @@ internal static class WindowRun
                     int availableH=work.Height-(frame.Bottom-frame.Top-rect.Bottom);
                     int limit=Math.Min(21,Math.Min(availableW/320,availableH/200));
                     var button=CaptionButton(child,hwnd,frame,targetScale,out var report);
-                    string saved=ReadScale(scalePath);
+                    string saved=ReadPreference(scalePath);
                     desc+=$" / {report}, expected {targetScale}x, maximum {limit}x, saved '{saved}'";
                     if (last!=desc) { Console.WriteLine($"{clock.Elapsed.TotalSeconds:0.0}s {desc}");last=desc; }
                     // At very high DPI the Windows buttons alone can fill a
@@ -341,12 +407,12 @@ internal static class WindowRun
                         originalMenuCount=menuCount;
                         disk=plan.Boot;
                         Console.WriteLine("2x crop confirmed, requesting maximize");
-                        ScaleCommand(child,hwnd,0xf030); // SC_MAXIMIZE
+                        SystemCommand(child,hwnd,0xf030); // SC_MAXIMIZE
                     }
                     else if (maxStep==1)
                     {
                         Console.WriteLine("Centered maximum integer frame confirmed, requesting restore");
-                        ScaleCommand(child,hwnd,0xf120); // SC_RESTORE
+                        SystemCommand(child,hwnd,0xf120); // SC_RESTORE
                     }
                     else if (maxStep==2)
                     {
@@ -408,19 +474,19 @@ internal static class WindowRun
                     if (scaleStep==0 && crop && AtScale(2))
                     {
                         Console.WriteLine("2x crop confirmed, requesting 3x");
-                        ScaleCommand(child,hwnd,0xb130);
+                        SystemCommand(child,hwnd,0xb130);
                         scaleStep=1;
                     }
-                    else if (scaleStep==1 && AtScale(3) && ReadScale(scalePath)=="3")
+                    else if (scaleStep==1 && AtScale(3) && ReadPreference(scalePath)=="3")
                     {
                         Console.WriteLine("3x crop and persistence confirmed, requesting Fit");
-                        ScaleCommand(child,hwnd,0xb080);
+                        SystemCommand(child,hwnd,0xb080);
                         scaleStep=2;
                     }
                     else if (scaleStep==2)
                     {
                         int k=(rect.Right+63)/126;
-                        bool fit=ReadScale(scalePath)=="fit" && AtScale(k) && WithinWorkArea(hwnd);
+                        bool fit=ReadPreference(scalePath)=="fit" && AtScale(k) && WithinWorkArea(hwnd);
                         fitSamples=fit ? (previousFactor==k ? fitSamples+1 : 1) : 0;
                         previousFactor=k;
                         if (fitSamples>=3)
@@ -450,6 +516,12 @@ internal static class WindowRun
         var log=Path.Combine(s.Root,"winuaelog.txt");
         bool Logged(string text) => File.Exists(log) && File.ReadLines(log).Any(line=>line.Contains(text));
         bool halted=Logged("CPU halted:");
+        if (testOptions && (!optionsPassed || !Logged("WSA drive sounds: A500 samples ready") ||
+            (restored && !Logged("WSA drive sounds: off"))))
+        {
+            Console.Error.WriteLine($"Drive options check failed at step {optionStep}. See {log}");
+            return 1;
+        }
         if (testMouse && mouse?.Passed!=true)
         {
             Console.Error.WriteLine($"Guest mouse motion not verified for {s.Title}, last window {last}");
@@ -457,7 +529,7 @@ internal static class WindowRun
         }
         if (testButton)
         {
-            if (!wrapped || ReadScale(scalePath)!="1")
+            if (!wrapped || ReadPreference(scalePath)!="1")
             {
                 Console.Error.WriteLine($"Scale button failed at {targetScale}x, last window {last}");
                 return 1;
@@ -481,7 +553,7 @@ internal static class WindowRun
         }
         if (testScale && scaleStep!=3)
         {
-            Console.Error.WriteLine($"Scale step {scaleStep} incomplete, saved mode '{ReadScale(scalePath)}', last window {last}");
+            Console.Error.WriteLine($"Scale step {scaleStep} incomplete, saved mode '{ReadPreference(scalePath)}', last window {last}");
             return 1;
         }
         if (expectDisk && (!disk || !Logged("WSA reveal: frame") || !Logged("WSA turbo floppy DMA: DF0") ||

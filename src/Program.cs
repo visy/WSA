@@ -59,7 +59,8 @@ internal static class Program
                 try { active = drives.Active(); }
                 catch (Win32Exception e) when (e.NativeErrorCode == 5) { }
             }
-            var session = new Session(Settings.Home, options, plan.File, plan.Boot, plan.Model, active, disks: plan.Disks, diskTool:plan.DiskTool);
+            var session = new Session(Settings.Home, options, plan.File, plan.Boot, plan.Model, active,
+                disks: plan.Disks, diskTool:plan.DiskTool, launchPath:file);
             using var child = Process.Start(session.Start) ?? throw new IOException("Could not start WinUAE.");
             child.WaitForExit();
             session.Checkpoint?.Complete(child.ExitCode == 0);

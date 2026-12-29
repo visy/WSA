@@ -1,6 +1,7 @@
 // Windowed scale policy. All dimensions below are physical monitor pixels.
 #pragma once
 #include <string>
+#include "preferences.hpp"
 
 namespace wsa_scale {
 constexpr int width = 376, height = 288, dpiMode = 0, fitMode = -1;
@@ -25,25 +26,6 @@ static HMONITOR target;
 static bool reposition;
 constexpr const wchar_t* screenProp=L"WSA.Borderless";
 inline bool borderless(HWND window) { return GetPropW(window,screenProp)!=nullptr; }
-
-static void remember() {
-    wchar_t path[1024];
-    DWORD n=GetEnvironmentVariableW(L"WSA_SCALE_PATH",path,1024);
-    if (!n || n>=1024) return;
-    std::wstring name(path);
-    auto temporary = name + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    HANDLE f=CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
-                         FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (f==INVALID_HANDLE_VALUE) return;
-    std::string text=mode==fitMode ? "fit" : mode==dpiMode ? "dpi" : std::to_string(mode);
-    DWORD written=0;
-    bool ok=WriteFile(f,text.data(),static_cast<DWORD>(text.size()),&written,nullptr) &&
-            written==text.size();
-    CloseHandle(f);
-    if (!ok || !MoveFileExW(temporary.c_str(),path,MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-    }
-}
 
 static int current() {
     auto& size = changed_prefs.gfx_monitor[0].gfx_size_win;
@@ -77,7 +59,7 @@ static void resize(HWND window, int factor) {
 static void choose(HWND window, int selection) {
     if (IsZoomed(window)) ShowWindow(window,SW_RESTORE);
     mode=selection;
-    remember();
+    wsa_preferences::save(L"WSA_SCALE_PATH",mode==fitMode ? "fit" : mode==dpiMode ? "dpi" : std::to_string(mode));
     settling=0;
     reposition=true;
     if (mode>0) resize(window,mode);

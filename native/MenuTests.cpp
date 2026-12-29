@@ -31,7 +31,7 @@ constexpr int MAX_INPUT_DEVICES = 20, IDTYPE_JOYSTICK = 0, IDTYPE_MOUSE = 1;
 constexpr int JSEM_MICE = 200, JSEM_JOYS = 100, JSEM_KBDLAYOUT = 0;
 constexpr int JSEM_MODE_MOUSE = 2, JSEM_MODE_JOYSTICK = 3;
 constexpr int MOUSEUNTRAP_MAGIC = 1, TABLET_MOUSEHACK = 1, TABLET_OFF = 0;
-int focus = 1, mouseactive, updates, acquired, validated = -1;
+int focus = 1, mouseactive, mon_cursorclipped, updates, acquired, validated = -1;
 bool wsa_portable() { return true; }
 int getdpiforwindow(HWND) { return 96; }
 void setmouseactive(int, int active) { mouseactive = active; }
@@ -83,9 +83,30 @@ void inputdevice_do_keyboard(int k, int v) {
 }
 
 HWND active;
+bool sounds, clipAllowed=true, ctrlAlt;
+void wsa_drive_sound(bool enabled) { sounds=enabled; }
+namespace wsa_frame {
+RECT area{40,60,680,460};
+bool visible(AmigaMonitor*,RECT& out) { out=area; return true; }
+}
+// A hidden test window must never trap the real desktop cursor.
+RECT clipped{};
+bool testClip(const RECT* r) {
+    if (!clipAllowed) return false;
+    clipped=r ? *r : RECT{};
+    return true;
+}
 #define GetForegroundWindow() active
 #include "menu.hpp"
+#define ClipCursor(r) testClip(r)
+#define GetClipCursor(r) ((*(r)=clipped),true)
+#define GetAsyncKeyState(key) (ctrlAlt ? 0x8000 : 0)
+#define IsWindowVisible(h) ((h)==active)
 #include "controls.hpp"
+#undef IsWindowVisible
+#undef GetAsyncKeyState
+#undef GetClipCursor
+#undef ClipCursor
 #undef GetForegroundWindow
 
 void word(U p, U n) { mem[p] = n >> 8; mem[p+1] = n; }
@@ -261,6 +282,12 @@ int main() {
     CHECK(factor(-1,96,1920,1000,378,291,3)==10);
     CHECK(factor(5,96,800,600,640,512,2)==5);
     SetEnvironmentVariableW(L"WSA_SCALE_PATH",nullptr);
+    SetEnvironmentVariableW(L"WSA_OPTIONS_PATH",nullptr);
+    SetEnvironmentVariableW(L"WSA_OPTIONS",L"-1010");
+    CHECK(wsa_preferences::read()=="-1010");
+    SetEnvironmentVariableW(L"WSA_OPTIONS",L"1012-");
+    wsa_preferences::options=wsa_preferences::read();
+    CHECK(wsa_preferences::options=="-----");
     wsa_scale::mode = 2;
     pads = {L"USB joystick"};
     controls::poll(&monitor);
@@ -300,9 +327,71 @@ int main() {
     CHECK(GetMenuState(options,controls::scaleFit,MF_BYCOMMAND) & MF_CHECKED);
     select(controls::scaleDpi);
     CHECK(GetMenuState(options,controls::scaleDpi,MF_BYCOMMAND) & MF_CHECKED);
+    wchar_t folder[MAX_PATH]{}, optionPath[MAX_PATH]{};
+    CHECK(GetTempPathW(MAX_PATH,folder) && GetTempFileNameW(folder,L"wsa",0,optionPath));
+    SetEnvironmentVariableW(L"WSA_OPTIONS_PATH",optionPath);
+    auto saved=[&]() {
+        HANDLE f=CreateFileW(optionPath,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        char text[6]{};
+        DWORD n=0;
+        CHECK(f!=INVALID_HANDLE_VALUE && ReadFile(f,text,6,&n,nullptr) && n==5);
+        CloseHandle(f);
+        return std::string(text);
+    };
+    select(controls::driveLeds);
+    CHECK(saved()=="--1--" && (GetMenuState(options,controls::driveLeds,MF_BYCOMMAND)&MF_CHECKED));
+    select(controls::driveSounds);
+    CHECK(sounds && saved()=="--1-1");
+    select(controls::hideFullscreen);
+    CHECK(!controls::hideHost() && saved()=="--111");
+    CHECK(SetPropW(h,wsa_scale::screenProp,reinterpret_cast<HANDLE>(1)));
+    CHECK(controls::hideHost());
+    RemovePropW(h,wsa_scale::screenProp);
+    select(controls::lockCursor);
+    CHECK(saved()=="-1111" && !controls::state.confined); // Background
+    active=h;
+    controls::poll(&monitor);
+    CHECK(controls::state.confined && EqualRect(&clipped,&wsa_frame::area));
+    wsa_frame::area={-600,120,-80,320};
+    controls::state.checkClip=0;
+    controls::poll(&monitor);
+    CHECK(EqualRect(&clipped,&wsa_frame::area));
+    ctrlAlt=true;
+    controls::poll(&monitor);
+    ctrlAlt=false;
+    controls::poll(&monitor);
+    CHECK(IsRectEmpty(&clipped) && controls::state.released && saved()=="-1111");
+    controls::state.released=false;
+    controls::poll(&monitor);
+    CHECK(controls::state.confined);
+    wsa_unlock_cursor();
+    CHECK(IsRectEmpty(&clipped) && controls::state.released);
+    controls::state.released=false;
+    clipAllowed=false;
+    controls::poll(&monitor);
+    CHECK(!controls::state.confined);
+    clipAllowed=true;
+    controls::state.checkClip=0;
+    controls::poll(&monitor);
+    SendMessage(h,WM_ENTERMENULOOP,0,0);
+    CHECK(IsRectEmpty(&clipped));
+    SendMessage(h,WM_EXITMENULOOP,0,0);
+    controls::poll(&monitor);
+    CHECK(controls::state.confined);
+    clipped={1,2,100,200}; // Another app took over.
+    active=nullptr;
+    controls::poll(&monitor);
+    CHECK(!controls::state.confined && clipped.left==1);
+    select(controls::lockCursor);
+    select(controls::driveSounds);
+    CHECK(!sounds && saved()=="-0110");
     select(controls::floppyTurbo);
+    CHECK(saved()=="00110");
     CHECK(changed_prefs.floppy_speed == 100 && !(GetMenuState(options,controls::floppyTurbo,MF_BYCOMMAND) & MF_CHECKED));
     select(controls::floppyTurbo);
+    CHECK(saved()=="10110");
+    SetEnvironmentVariableW(L"WSA_OPTIONS_PATH",nullptr);
+    CHECK(DeleteFileW(optionPath));
     CHECK(changed_prefs.floppy_speed == 0 && (GetMenuState(options,controls::floppyTurbo,MF_BYCOMMAND) & MF_CHECKED));
     select(controls::windowsMouse);
     CHECK(validated == 0 && acquired == 1 && currprefs.jports[0].jd[0].id == JSEM_MICE+1);

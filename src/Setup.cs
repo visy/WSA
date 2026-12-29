@@ -196,7 +196,7 @@ internal static class Setup
             var quick = general.Option("&Fast boot",initial.QuickBoot);
             var floppy = general.Option("&Turbo floppy reads",initial.TurboFloppy,
                 "Speed up standard ADF loads. Turn off for original drive timing if a game stalls.");
-            general.Hint("Turn off turbo reads if a game needs the original floppy drive timing.");
+            general.Hint("The Amiga menu remembers custom floppy timing for each game or app.");
             var loader = general.Action("&Install WHDLoad");
 
             var firmware = new Page(this,"Firmware");

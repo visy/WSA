@@ -53,7 +53,7 @@ public static class Shares
         string profile = Folder(Environment.SpecialFolder.UserProfile);
         bool blocked = path == drive || Within(Settings.Home, path) || Within(install, path) ||
             Within(path,Path.Combine(Settings.Home,"BootCache")) || Within(path,Path.Combine(Settings.Home,"Sessions")) ||
-            Within(path,Path.Combine(Settings.Home,"WindowScales")) ||
+            Within(path,Path.Combine(Settings.Home,"WindowScales")) || Within(path,Path.Combine(Settings.Home,"LaunchOptions")) ||
             Within(profile, path) || (writable && Within(path, install)) ||
             path.Equals(Path.Combine(profile, "Downloads"), Same) ||
             Within(path, Path.Combine(drive, "System Volume Information")) ||

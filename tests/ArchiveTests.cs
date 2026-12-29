@@ -152,8 +152,33 @@ internal static class ArchiveTests
             multi.Disks[2].EndsWith("Disk 10.adf"), "multi-disk natural ordering");
         var single = Archives.Resolve(Write(source, "Single.lha", ("Disk.adf", disk)), "open", root);
         Check(single.Boot && single.Model == Model.Ocs && single.Disks.Single() == single.File, "one ADF");
+        // The extracted files are shared by content. Preferences follow the
+        // selected archive path even when replacing the whole archive.
+        string ArchiveOptions(string input, string flags)
+        {
+            var plan = Archives.Resolve(input,"open",root);
+            var s = new Session(source,options,plan.File,plan.Boot,plan.Model,[],disks:plan.Disks,launchPath:input);
+            try
+            {
+                Check(s.Start.Environment["WSA_OPTIONS"] == flags, "LHA options by selected path");
+                return s.Start.Environment["WSA_OPTIONS_PATH"]!;
+            }
+            finally { s.Discard(); }
+        }
+        string original = Path.Combine(source,"Single.lha"), twin = Path.Combine(source,"Twin.LHA");
+        File.Copy(original,twin);
+        string path = ArchiveOptions(original,"-----");
+        File.WriteAllText(path,"01011");
+        Check(Archives.Resolve(twin,"open",root).File == single.File &&
+            ArchiveOptions(twin,"-----") != path, "identical LHAs with independent options");
+        Write(source,"Single.lha",("NewDisk.adf",disk));
+        Check(ArchiveOptions(original,"01011") == path, "updated LHA retains options");
         var prog = Archives.Resolve(Write(source, "App.lha", ("Tools/Test", app)), "open", root);
         Check(!prog.Boot && !prog.Browse && Media.IsProgram(prog.File), "one HUNK");
+        var appPath = ArchiveOptions(prog.File,"-----");
+        File.WriteAllText(appPath,"-1010");
+        Check(ArchiveOptions(prog.File,"-1010")==appPath && ArchiveOptions(Path.Combine(source,"App.lha"),"-----")!=appPath,
+            "direct app and archive preferences are independent");
         string enhanced = Write(source, "Enhanced.lha", ("Tools/Test", app), ("Test.ReadMe", "Requirement: AGA, Paula"u8.ToArray()));
         Check(Archives.Resolve(enhanced, "open", root).Model == Model.Aga &&
             Archives.Resolve(enhanced, "ocs", root).Model == Model.Ocs, "ReadMe requirements and explicit override");

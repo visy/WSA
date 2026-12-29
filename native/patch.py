@@ -70,7 +70,7 @@ if __name__ == '__main__':
     target = dest / 'win32.cpp'
     code = target.read_text(encoding='utf-8')
     anchor = 'static void setmaintitle(int monid)'
-    code = insert(code, anchor, '#include "wsa_menu.hpp"\n#include "wsa_controls.hpp"\n\n' + anchor)
+    code = insert(code, anchor, '#include "wsa_menu.hpp"\n#include "wsa_drive_sound.hpp"\n#include "wsa_controls.hpp"\n\n' + anchor)
     anchor = 'HWND hwnd = AMonitors[monid].hMainWnd;'
     code = insert(code, anchor, anchor + '\n\tif (!monid && wsa_menu::title(hwnd, currprefs.config_window_title)) return;')
     anchor = 'static LRESULT CALLBACK MainWindowProc (HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)\n{'
@@ -81,9 +81,22 @@ if __name__ == '__main__':
     code = insert(code, anchor, anchor + '\n\twsa_controls::poll(&AMonitors[0]);\n\twsa_menu::poll(&AMonitors[0]);')
     anchor = 'inputdevice_devicechange(&changed_prefs);'
     code = insert(code, anchor, anchor + '\n\t\t\twsa_controls::padsChanged = true;')
-    gamepads(dest / 'dinput.cpp')
-    for name in ('intuition.hpp', 'menu.hpp', 'controls.hpp', 'scale.hpp'):
-        path = dest / (name if name in ('intuition.hpp','scale.hpp') else 'wsa_' + name)
+    dinput = dest / 'dinput.cpp'
+    gamepads(dinput)
+    anchor = '//check ALT-F4'
+    keys = insert(dinput.read_text(encoding='utf-8'), anchor, '''// Physical modifiers catch either order even between frame polls.
+    // Continue dispatching both releases so no guest keys get stuck.
+    if (pressed && (((scancode == DIK_LALT || scancode == DIK_RALT) &&
+        ((di_keycodes[num][DIK_LCONTROL] | di_keycodes[num][DIK_RCONTROL]) & 1)) ||
+        ((scancode == DIK_LCONTROL || scancode == DIK_RCONTROL) &&
+        ((di_keycodes[num][DIK_LALT] | di_keycodes[num][DIK_RALT]) & 1)))) {
+        extern void wsa_unlock_cursor();
+        wsa_unlock_cursor();
+    }
+    ''' + anchor)
+    dinput.write_bytes(keys.encode('utf-8'))
+    for name in ('intuition.hpp', 'menu.hpp', 'controls.hpp', 'scale.hpp', 'preferences.hpp', 'drive_sound.hpp', 'drive_leds.hpp'):
+        path = dest / (name if name in ('intuition.hpp','scale.hpp','preferences.hpp') else 'wsa_' + name)
         data = (here / name).read_bytes()
         if not path.exists() or path.read_bytes() != data:
             path.write_bytes(data)

@@ -30,7 +30,7 @@ def test():
     env['PATH'] = str(compiler.parent) + os.pathsep + env['PATH']
     with tempfile.TemporaryDirectory(prefix='wsa-cursor-') as name:
         work = Path(name)
-        for path in ('MenuTests.cpp', 'CursorTests.cpp', 'controls.hpp', 'scale.hpp', 'menu.hpp', 'cursor.hpp'):
+        for path in ('MenuTests.cpp', 'CursorTests.cpp', 'controls.hpp', 'scale.hpp', 'preferences.hpp', 'menu.hpp', 'cursor.hpp'):
             shutil.copyfile(here / path, work / path)
         (work / 'intuition.hpp').write_bytes(cursor_reader(here / 'intuition.hpp'))
         subprocess.run([compiler, '-std=c++20', '-static', '-Wall', '-Wextra', 'CursorTests.cpp',
@@ -58,6 +58,10 @@ anchor = 'if (mousehack_alive()) {\n\t\t\t\treleasecapture(mon);'
 code = insert(code, anchor, anchor.replace('mousehack_alive()', 'wsa_cursor::integrated(mon->monitor_id) || mousehack_alive()'))
 anchor = 'if (!mouseactive && !gui_active && (!mousehack_alive()'
 code = insert(code, anchor, anchor.replace('!mouseactive', '!mouseactive && !wsa_cursor::integrated(mon->monitor_id)'))
+anchor = 'case WM_LBUTTONDBLCLK:\n\t\tif (!rp_mouseevent(-32768, -32768, 1, 1)) {'
+code = insert(code, anchor, anchor + '''
+            if (hWnd == mon->hAmigaWnd && mon->hMainWnd == wsa_controls::state.owner)
+                wsa_controls::state.released = false;''')
 anchor = 'if (wm < 0 && (istablet || currprefs.input_tablet >= TABLET_MOUSEHACK)) {'
 code = insert(code, anchor, '''if (!istablet && wsa_cursor::move(mon, wm, mx, my)) return 0;
             ''' + anchor)
@@ -68,6 +72,11 @@ for anchor in ('case WM_KILLFOCUS:\n\t\t//write_log(_T("killfocus\\n"));',
     code = insert(code, anchor, anchor + '\n\t\twsa_cursor::motion = {};')
 anchor = 'case WM_SETCURSOR:\n\t{\n\t\tif ((HWND)wParam == mon->hAmigaWnd && currprefs.input_tablet > 0'
 code = insert(code, anchor, anchor.replace('\n\t\tif', '''
+        if (LOWORD(lParam) == HTCLIENT && wsa_controls::hideHost() &&
+            ((HWND)wParam == mon->hAmigaWnd || (HWND)wParam == mon->hMainWnd)) {
+            wsa_cursor::hideHostCursor();
+            return TRUE;
+        }
         if ((HWND)wParam == mon->hAmigaWnd && wsa_cursor::integrated(mon->monitor_id)) {
             if (LOWORD(lParam) != HTCLIENT) break;
             wsa_cursor::show();

@@ -179,8 +179,13 @@ static HCURSOR preference() {
     return LoadCursorFromFileW(file);
 }
 
+static void hideHostCursor() {
+    hidden = true;
+    if (GetCursor()) SetCursor(nullptr);
+}
+
 static void show() {
-    hidden = hardware();
+    hidden = hardware() || wsa_controls::hideHost();
     HCURSOR cursor = hidden ? nullptr : custom ? custom : preferred ? preferred : LoadCursorW(nullptr, IDC_ARROW);
     if (GetCursor() != cursor) SetCursor(cursor);
 }
@@ -213,7 +218,16 @@ static void poll(AmigaMonitor* mon) {
     HWND child = mon->hAmigaWnd;
     if (!child || GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId()) return;
     if (!integrated(mon->monitor_id) || quit_program) {
-        if (next || hidden || motion.child) reset();
+        if (next || motion.child) reset();
+        if (!quit_program && wsa_controls::hideHost()) {
+            // Keyboard and raw mouse modes still have a Windows pointer
+            // when uncaptured. Include the fullscreen letterbox.
+            POINT p{};
+            if (!wsa_menu::state.tracking && !GetCapture() && GetCursorPos(&p)) {
+                HWND under=WindowFromPoint(p);
+                if (under==child || under==mon->hMainWnd) hideHostCursor();
+            }
+        } else if (hidden) leave();
         return;
     }
     if (!isfocus() || mon->in_sizemove || wsa_menu::state.tracking || !hardware() ||
@@ -230,7 +244,8 @@ static void poll(AmigaMonitor* mon) {
         wsa_menu::Banks banks;
         auto window = wsa_menu::Reader<wsa_menu::Banks>(banks).activeWindow();
         direct = !window;
-        if (window && sprite_0_height > 0 && sprite_0_height <= 64 &&
+        // Fullscreen host hiding leaves the Amiga sprite on the raster.
+        if (window && !wsa_controls::hideHost() && sprite_0_height > 0 && sprite_0_height <= 64 &&
             (sprite_0_width == 16 || sprite_0_width == 32 || sprite_0_width == 64)) {
             hide = true;
             shape = sample(banks, window, wsa_controls::scale(), sprite_0_colors);
@@ -246,8 +261,11 @@ static void poll(AmigaMonitor* mon) {
     // Windows owns the non-client area, menu loop and all other windows.
     POINT p{};
     RECT rect{};
-    if (!wsa_menu::state.tracking && !mon->in_sizemove && !GetCapture() &&
-        GetCursorPos(&p) && WindowFromPoint(p) == child && ScreenToClient(child, &p) &&
-        GetClientRect(child, &rect) && PtInRect(&rect, p)) show();
+    if (!wsa_menu::state.tracking && !mon->in_sizemove && !GetCapture() && GetCursorPos(&p)) {
+        HWND under = WindowFromPoint(p);
+        if (under == child && ScreenToClient(child, &p) && GetClientRect(child, &rect) &&
+            PtInRect(&rect, p)) show();
+        else if (under == mon->hMainWnd && wsa_controls::hideHost()) hideHostCursor();
+    }
 }
 }

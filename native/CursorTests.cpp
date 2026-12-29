@@ -45,6 +45,8 @@ int main() {
     CHECK(h);
     AmigaMonitor monitor{{h}};
     monitor.hAmigaWnd=h;
+    wsa_controls::state.owner=h;
+    wsa_preferences::options="-----";
     auto pump=[&](){++timeframes; next = 1; poll(&monitor);};
     CHECK(integrated(0));
     CHECK(!integrated(1));
@@ -75,6 +77,13 @@ int main() {
     alive=100;
     pump();
     CHECK(wsa_hide_pointer && !custom);
+    wsa_preferences::options[wsa_preferences::hideFullscreen]='1';
+    CHECK(SetPropW(h,wsa_scale::screenProp,reinterpret_cast<HANDLE>(1)));
+    pump(); show();
+    CHECK(!GetCursor() && !wsa_hide_pointer && !hardware());
+    RemovePropW(h,wsa_scale::screenProp);
+    pump(); show();
+    CHECK(GetCursor() && wsa_hide_pointer);
     // A heartbeat without an active Intuition window is a hardware game.
     put(lib+52,0); pump();
     CHECK(!wsa_hide_pointer && hardware());
