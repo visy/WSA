@@ -39,24 +39,20 @@ internal static class Archives
     // filename or a string inside an unrelated executable. The two bytes at
     // offset 14 hold ws_Flags (WHDLF_Req68020 and WHDLF_ReqAGA).
     // https://www.whdload.de/docs/autodoc.html
-    static int SlaveFlags(string path)
+    internal static byte[]? SlaveHeader(string path)
     {
-        if (Media.Extension(path) != ".slave" || !File.Exists(path) || !Media.IsProgram(path))
-            return -1;
+        if (Media.Extension(path) != ".slave" || !File.Exists(path) ||
+            !Media.IsProgram(path, out int offset, out long size) || size < 16)
+            return null;
         using var s = File.OpenRead(path);
-        Span<byte> prefix = stackalloc byte[(int)Math.Min(s.Length, 4096)];
+        s.Position = offset;
+        // All relative pointers in the slave header are 16-bit offsets.
+        var prefix = new byte[Math.Min(size, 65536)];
         s.ReadExactly(prefix);
-        for (int i = 24; i + 24 <= prefix.Length; i += 4)
-        {
-            if ((BinaryPrimitives.ReadUInt32BigEndian(prefix[i..]) & 0x3fffffff) != 1001) continue;
-            if (BinaryPrimitives.ReadUInt32BigEndian(prefix[(i+4)..]) < 4 ||
-                !prefix.Slice(i+12, 8).SequenceEqual("WHDLOADS"u8)) continue;
-            return BinaryPrimitives.ReadUInt16BigEndian(prefix[(i+22)..]);
-        }
-        return -1;
+        return prefix.AsSpan(4,8).SequenceEqual("WHDLOADS"u8) ? prefix : null;
     }
 
-    internal static bool IsSlave(string path) => SlaveFlags(path) >= 0;
+    internal static bool IsSlave(string path) => SlaveHeader(path) != null;
 
     static Model Choose(string verb, string file, string tag, int flags)
     {
@@ -103,7 +99,8 @@ internal static class Archives
                 if (IsSlave(sibling)) file = sibling;
             }
         }
-        int flags = SlaveFlags(file);
+        var slave = SlaveHeader(file);
+        int flags = slave == null ? -1 : BinaryPrimitives.ReadUInt16BigEndian(slave.AsSpan(14));
         if (flags < 0 && Media.Extension(file) == ".slave")
             throw new InvalidDataException("This file is missing a valid WHDLoad slave header.");
         bool boot = (flags < 0 && verb.StartsWith("boot", StringComparison.Ordinal)) ||

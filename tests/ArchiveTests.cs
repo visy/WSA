@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using AmigaSubsystem;
 
@@ -48,6 +49,62 @@ internal static class ArchiveTests
         return file;
     }
 
+    static void CheckKickstarts(string root, Settings options)
+    {
+        // A v18 slave with a name relative to the start of HUNK_CODE.
+        var code = new byte[96];
+        "WHDLOADS"u8.CopyTo(code.AsSpan(4));
+        void Word(int p, ushort value) => BinaryPrimitives.WriteUInt16BigEndian(code.AsSpan(p),value);
+        Word(12,18);
+        Word(42,64);
+        BinaryPrimitives.WriteUInt32BigEndian(code.AsSpan(44),262144);
+        "34005.a500\0"u8.CopyTo(code.AsSpan(64));
+        byte[] file = [..Words(1011,0,1,0,0,24,1001,24), ..code, ..Words(1010)];
+        string archive = Write(root, "NeedsKick.lha", ("KS/Game.slave",file));
+        var plan = Archives.Resolve(archive,"open",root);
+        Check(Archives.SlaveHeader(plan.File)!.SequenceEqual(code), "bounded slave header");
+        try
+        {
+            var unexpected = new Session(root,options,plan.File,false,plan.Model,[]);
+            unexpected.Discard();
+            throw new Exception("Missing Kickstart did not stop the launch");
+        }
+        catch (FileNotFoundException e)
+        {
+            Check(e.Message.Contains("kick34005.A500.RTB"), "missing pair named before launch");
+        }
+        var boot = Path.Combine(root,"Boot");
+        var target = Directory.CreateDirectory(Path.Combine(boot,"Devs","Kickstarts")).FullName;
+        var user = Directory.CreateDirectory(Path.Combine(root,"Guest","Devs","Kickstarts")).FullName;
+        const string rom = "kick34005.A500", rtb = rom+".RTB";
+        File.WriteAllText(Path.Combine(target,rom),"template");
+        File.WriteAllText(Path.Combine(user,rtb),"relocation");
+        File.WriteAllText(Path.Combine(user,"kick40068.A1200.RTB"),"unrelated");
+        Word(48,0xffff);
+        Word(42,52);
+        Word(52,1);
+        Word(54,64);
+        Kickstarts.Prepare(code,root,boot,options);
+        Check(File.ReadAllText(Path.Combine(target,rom))=="template" &&
+            File.ReadAllText(Path.Combine(target,rtb))=="relocation" &&
+            Directory.GetFiles(target).Length==2, "table entry and template precedence");
+        Word(42,95);
+        Kickstarts.Prepare(code,root,boot,options); // truncated table
+        Word(48,0);
+        Word(42,64);
+        "../outside\0"u8.CopyTo(code.AsSpan(64));
+        Kickstarts.Prepare(code,root,boot,options);
+        var bank = new byte[262144];
+        bank[0]=42;
+        string digest=Convert.ToHexString(SHA1.HashData(bank));
+        byte[] doubled = [..bank, ..bank];
+        Check(Kickstarts.Match(doubled,bank.Length,digest)!.SequenceEqual(bank), "mirrored ROM");
+        doubled[^1]=1;
+        Check(Kickstarts.Match(doubled,bank.Length,digest)==null &&
+            Kickstarts.Match(new byte[bank.Length],bank.Length,digest)==null, "wrong ROM rejected");
+        Console.WriteLine("PASS  WHDLoad Kickstart preflight, table lookup, template and mirrored ROM");
+    }
+
     internal static void Run(string root)
     {
         string source = Directory.CreateDirectory(Path.Combine(root, "Archive inputs")).FullName;
@@ -79,6 +136,7 @@ internal static class ArchiveTests
         Check(File.ReadAllText(session.Startup).Contains("SYS:C/WHDLoad \"APP:Game.Slave\" PRELOAD DATA=data") &&
             File.Exists(Path.Combine(session.Boot, "C", "WHDLoad")), "WHDLoad startup script and loader copy");
         session.Discard();
+        CheckKickstarts(source,options);
         string ordinary = Write(source, "Simple.LHA", ("Basic.slave", classic));
         Check(Archives.Resolve(ordinary, "open", root).Model == Model.Aga, "68020 WHDLoad default");
         Check(Archives.Resolve(ordinary, "ocs", root).Model == Model.Ocs, "explicit OCS override");

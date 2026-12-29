@@ -9,8 +9,12 @@ internal static class Media
     internal static bool IsDisk(string path) => IsFloppy(path) || Extension(path) is ".hdf" or ".rdb";
 
     // Match the native menu probe. The host checks again after Explorer hands off.
-    internal static bool IsProgram(string path)
+    internal static bool IsProgram(string path) => IsProgram(path, out _, out _);
+
+    internal static bool IsProgram(string path, out int codeOffset, out long codeSize)
     {
+        codeOffset = 0;
+        codeSize = 0;
         using var s = File.OpenRead(path);
         if (s.Length < 36) return false;
         int n = (int)Math.Min(s.Length / 4, 1024);
@@ -36,8 +40,12 @@ internal static class Media
             if (i == first) capacity = hunk & 0x3fffffff;
             if ((hunk >> 30) == 3) ++pos;
         }
-        return pos+2 <= n && (Word(pos) & 0x3fffffff) == 0x3e9 &&
-               Word(pos+1) > 0 && Word(pos+1) <= capacity && pos + 2L + Word(pos+1) <= s.Length/4;
+        if (pos+2 > n || (Word(pos) & 0x3fffffff) != 0x3e9 ||
+            Word(pos+1) == 0 || Word(pos+1) > capacity || pos + 2L + Word(pos+1) > s.Length/4)
+            return false;
+        codeOffset = (pos+2)*4;
+        codeSize = Word(pos+1)*4L;
+        return true;
     }
 
     internal static bool HasToolIcon(string path)

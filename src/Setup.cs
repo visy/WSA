@@ -245,7 +245,7 @@ internal static class Setup
                 try
                 {
                     await Loader.InstallOfficial();
-                    if (!IsDisposed) MessageBox.Show(this,"WHDLoad 21.0 is ready. Some games also require their original Kickstart and RTB files.","WSA");
+                    if (!IsDisposed) MessageBox.Show(this,"WHDLoad 21.0 is ready. For games that require an original Kickstart ROM, put it and its matching .RTB file in a Kickstarts folder beside AmigaSubsystem.exe.","WSA");
                 }
                 catch(Exception e) { if (!IsDisposed) MessageBox.Show(this,e.Message,"WHDLoad setup"); }
                 finally { if (!IsDisposed) loader.Enabled=true; }

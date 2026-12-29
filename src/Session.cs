@@ -320,15 +320,15 @@ internal sealed class Session
             HippoSupport(drawer);
 
         string name = Media.PathToCommand("APP:" + Path.GetFileName(file));
-        bool slave = Archives.IsSlave(file);
-        bool tool = !slave && (icon || settings.UseIcons && Media.HasToolIcon(file+".info"));
+        var slave = Archives.SlaveHeader(file);
+        bool tool = slave == null && (icon || settings.UseIcons && Media.HasToolIcon(file+".info"));
         if (tool) InstallStarter();
 
         string script = wb ? Encoding.Latin1.GetString(File.ReadAllBytes(Startup)).Replace("\r", "") : "";
         // Keep all user initialization and LoadWB in their original order.
         var end = Regex.Matches(script, @"(?im)^[ \t]*(?:(?:SYS:)?C[:/])?EndCLI\b").LastOrDefault();
         string command = (tool ? "SYS:C/WSAStart " : "") + name;
-        if (slave)
+        if (slave != null)
         {
             string loader = Path.Combine(Boot,"C","WHDLoad");
             if (!File.Exists(loader))
@@ -342,6 +342,7 @@ internal sealed class Session
                 File.Copy(source, loader);
             }
             if (!Media.IsProgram(loader)) throw new InvalidDataException("C\\WHDLoad is not an Amiga program.");
+            Kickstarts.Prepare(slave, dataRoot, Boot, settings);
             command = "SYS:C/WHDLoad " + name + " PRELOAD" + (Directory.Exists(Path.Combine(drawer,"data")) ? " DATA=data" : "");
         }
         string block = "\n; Explorer launch\nCD \"APP:\"\nStack 65536\n" + LaunchCommand(command, tool && !wb);
