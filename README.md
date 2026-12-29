@@ -7,7 +7,7 @@ WSA opens Amiga software from 64-bit Windows Explorer. Each launch has its own e
 1. Extract the whole package to a permanent local folder. Keep `AmigaSubsystem.exe`, `AmigaShell.dll`, `engine` and `firmware` together. Run `AmigaSubsystem.exe` as your normal Windows user.
 2. On **General**, check **Enable Explorer integration**. On **Sharing**, choose a dedicated **Work folder** for files you want to keep. You can also share a separate read-only **Windows folder**.
 3. Leave the ROM fields on **Firmware** blank to use AROS. A Workbench drawer is optional. **Display** controls scaling, Windows frames and menus, pointer appearance, and PAL or NTSC video.
-4. Click **Save**. In Explorer, select `examples\WindowTest` and press Enter. If Windows asks for an app, right-click the file and choose **Run on Amiga**. On Windows 11, use **Show more options** or Shift+F10. Try **Autoboot on Amiga** on `examples\FirstLight.adf` for the Copper display.
+4. Click **Save**. In Explorer, select `examples\WindowTest` and press Enter. If Windows asks for an app, right-click the file and choose **Run on Amiga**. On Windows 11, use **Show more options** or Shift+F10. Double-click `examples\FirstLight.adf` for the Copper display, or right-click it and choose **Mount Amiga disk** to browse the files.
 5. Save documents to `Work:`. Use the Amiga program's Quit command before closing its Windows window. Closing the window ends that guest session.
 
 For WHDLoad installs, choose **General → Install WHDLoad**. WSA checks Downloads for the official 21.0 user-small archive before trying the [official site](https://www.whdload.de/).
@@ -50,7 +50,8 @@ The helper keeps the original as a backup. It copies the Git checkout, local med
 | Explorer selection | Action |
 |---|---|
 | m68k HUNK program, with any extension or none | Open on an OCS Amiga by default. The verified ProTracker 2.3d AGA build selects the A1200. A companion Workbench tool icon enables WBStartup. |
-| ADF, flat HDF or RDB | Mount recognized AmigaDOS volumes and open them in Explorer. Right-click bootable floppies to autoboot. Shift extends the menu for manual boot and other profiles. |
+| Bootable ADF | Double-click or press Enter to **Autoboot on Amiga**, even if the disk also has an AmigaDOS filesystem. Right-click and choose **Mount Amiga disk** to browse readable volumes. |
+| Data ADF, flat HDF or RDB | Mount recognized AmigaDOS volumes and open them in Explorer. Hold Shift while right-clicking for manual boot and other profiles. |
 | SCP flux dump | Open a recognized tool disk or boot directly. Selecting the Program disk also loads matching Art Disk and Animation images from the same directory. |
 | LHA with a single slave, ordinary application or floppy set | Extract into a persistent local cache, select an unambiguous target and launch it. Browse ambiguous archives in Explorer. Up to four floppies are attached. |
 | WHDLoad slave or matching project icon | Use the installed loader with PRELOAD, and DATA=data when present. Some installs require [original ROMs and RTB files](https://www.whdload.de/docs/en/need.html) in `Devs:Kickstarts`. Use an appropriate Workbench template. |

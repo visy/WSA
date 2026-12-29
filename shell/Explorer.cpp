@@ -321,13 +321,16 @@ public:
         if (kind == MountedDrive) add(eject);
         else {
             const bool image = kind == Floppy || kind == BootableFloppy || kind == HardDisk || kind == UnverifiedDisk;
-            add(kind == Program ? run : kind == Archive ? runArchive :
-                kind == Slave ? runSlave : kind == Flux ? runFlux : mount);
+            // Explorer may request only the default verb for double-click or Enter.
+            // A bootable ADF can also have a perfectly readable AmigaDOS volume.
+            if (image) add(kind == BootableFloppy ? boot : mount);
+            else add(kind == Archive ? runArchive : kind == Slave ? runSlave : kind == Flux ? runFlux : run);
             if (count && makeDefault) SetMenuDefaultItem(menu, first, FALSE);
             if (count && !only && kind == Archive) add(browse);
             if (count && !only && kind == Flux) add(boot);
             if (count && !only && image) {
-                if (kind != Floppy || flags & CMF_EXTENDEDVERBS) add(boot);
+                if (kind == BootableFloppy) add(mount);
+                else if (kind != Floppy || flags & CMF_EXTENDEDVERBS) add(boot);
                 if (flags & CMF_EXTENDEDVERBS) add(eject);
             }
             if (count && !only && (flags & CMF_EXTENDEDVERBS)) {
@@ -353,15 +356,16 @@ public:
     }
     HRESULT STDMETHODCALLTYPE InvokeCommand(CMINVOKECOMMANDINFO* ci) override {
         if (!ci || ci->cbSize < sizeof *ci) return E_INVALIDARG;
-        const bool wide = ci->cbSize >= sizeof(CMINVOKECOMMANDINFOEX) && (ci->fMask & CMIC_MASK_UNICODE) &&
-                          reinterpret_cast<CMINVOKECOMMANDINFOEX*>(ci)->lpVerbW;
-        LPCWSTR w = wide ? reinterpret_cast<CMINVOKECOMMANDINFOEX*>(ci)->lpVerbW : nullptr;
-        if (wide ? IS_INTRESOURCE(w) : IS_INTRESOURCE(ci->lpVerb)) {
-            UINT i = wide ? LOWORD(w) : LOWORD(ci->lpVerb);
+        LPCWSTR w = ci->cbSize >= sizeof(CMINVOKECOMMANDINFOEX) && (ci->fMask & CMIC_MASK_UNICODE)
+            ? reinterpret_cast<CMINVOKECOMMANDINFOEX*>(ci)->lpVerbW : nullptr;
+        // The shell rebases only lpVerb to our offset in a merged menu.
+        // Zero is a valid offset, but can also accompany a Unicode-only name.
+        if (IS_INTRESOURCE(ci->lpVerb) && (ci->lpVerb || IS_INTRESOURCE(w))) {
+            const UINT i = LOWORD(ci->lpVerb);
             return i < count ? launch(*commands[i], path) : E_FAIL;
         }
         wchar_t converted[64];
-        if (!wide) {
+        if (IS_INTRESOURCE(w)) {
             if (!MultiByteToWideChar(CP_ACP, 0, ci->lpVerb, -1, converted, _countof(converted))) return E_FAIL;
             w = converted;
         }

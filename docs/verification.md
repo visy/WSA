@@ -27,7 +27,8 @@ Use your own local path in place of the sample drive. Omit `-Offline` if you nee
 
 | Check | Observed |
 |---|---|
-| Native host | 40 unregistered Explorer menu checks, COM lifetime and four test-process dispatches passed. A simulated registry covers install, repair, relocation, removal and rollback. The default action in a real Explorer desktop still needs testing. |
+| Native host | 46 unregistered Explorer menu checks, COM lifetime and 12 test-process dispatches passed. A simulated registry covers install, repair, relocation, removal and rollback. |
+| ADF defaults | The registered Windows Shell selected Autoboot for FirstLight and a copy with the AmigaDOS root block cleared. Both launched WinUAE with the selected image write-protected in DF0. A blank ADF kept Mount as its default. These checks used Shell APIs. |
 | Settings | The layout harness rendered all four tabs at 96 to 240 DPI and after returning to 96 DPI. It checks for overlapping controls and clipped labels at default and minimum sizes. |
 | Maximize and fullscreen | On a 4096×2160 monitor, FirstLight maximized to a 3200×2000 client. Alt+Enter put that same picture at (448, 80) on a borderless monitor-sized surface. Both FirstLight and WindowTest returned to their original 2× crop and position without rewriting their preferences. |
 | HippoPlayer 2.45 | Sent mouse motion and button messages to the test process's render child at 5×. Eject retained the player and Add opened the guest file requester. A diagnostic readback of the D3D11 buffer contained the expected four colors, including gray #999999 and muted blue #6688BB. No audio or desktop color-management test. |
@@ -52,6 +53,6 @@ The read-only survey validated every CRC across 2,252 LHAs and 103,245 entries. 
 ## Manual desktop checks
 
 - Enable Explorer integration and press Enter on the included `WindowTest`. Check Alt+Tab, title-bar drag, different monitor DPIs, Alt+Space, 1× to 5× and the full-screen-view toggle. Try an ordinary Windows document afterward.
-- Open FirstLight.adf in Explorer. Check the mapped letter, run Hello, edit the mirror ReadMe and eject. Mount again to verify persistence. Compare the original image hash before and after.
+- Double-click FirstLight.adf in Explorer and verify the Copper display. Close the guest and repeat with Enter. Right-click the image and choose **Mount Amiga disk**. Check the mapped letter, run Hello, edit the mirror ReadMe and eject. Mount again to verify persistence. Compare the original image hash before and after.
 - Open two applications, play a module you own in HippoPlayer and switch focus. Confirm background sound, pointer hot spots, text entry and that the other app does not receive keyboard input.
 - Connect a USB gamepad. Select it from the Amiga system submenu, verify directions and both buttons, disconnect it and test the keyboard mode. Check a custom .cur cursor over a desktop application and the guest sprite in a hardware game.

@@ -151,6 +151,7 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(cm->GetCommandString(verbs.size(), GCS_VALIDATEW, nullptr, nullptr, 0) == S_FALSE);
         DestroyMenu(menu);
     };
+    int dispatches = 0;
     auto dispatched = [&](const Path& expected) {
         const Path log = temp+L"dispatch.log";
         for (int i=0; i<250; ++i) {
@@ -161,6 +162,7 @@ int wmain(int argc, wchar_t** argv) {
                 CloseHandle(file);
                 erase(log);
                 CHECK(Path(payload, n/sizeof(wchar_t)) == expected);
+                ++dispatches;
                 return;
             }
             Sleep(10);
@@ -201,6 +203,7 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<uint32_t> disk(256);
     disk[0] = 0x444f5301;
     auto data = fixture(L"Data.ADF", disk);
+    test(data, CMF_DEFAULTONLY, {"mount"});
     test(data, CMF_NORMAL, {"mount"});
     test(data, CMF_EXTENDEDVERBS, {"mount","boot","eject","boot-aga","boot-fast"}, 15);
     test(data, CMF_EXTENDEDVERBS, {"mount", "boot", "eject"});
@@ -211,7 +214,13 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(cm->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&wide)) == S_OK);
     dispatched(L"eject "+data);
     disk[1] = ~disk[0];
-    test(fixture(L"Boot.adf", disk), CMF_NORMAL, {"mount", "boot"});
+    auto dosBoot = fixture(L"Boot.adf", disk);
+    test(dosBoot, CMF_DEFAULTONLY, {"boot"});
+    cmd.lpVerb = MAKEINTRESOURCEA(0);
+    CHECK(cm->InvokeCommand(&cmd) == S_OK);
+    dispatched(L"boot "+dosBoot);
+    test(dosBoot, CMF_NORMAL, {"boot", "mount"});
+    test(dosBoot, CMF_NODEFAULT, {"boot", "mount"});
     disk[0] = 0x41424344;
     auto other = fixture(L"Unknown.hdf",disk);
     test(other, CMF_DEFAULTONLY, {});
@@ -224,9 +233,35 @@ int wmain(int argc, wchar_t** argv) {
     disk[0] = 0x41424344;
     disk.resize(901120/4);
     auto game = fixture(L"Game.adf", disk);
-    test(game, CMF_NORMAL, {"mount", "boot"});
-    test(game, CMF_DEFAULTONLY, {"mount"});
-    test(game, CMF_EXTENDEDVERBS, {"mount"}, 10);
+    // Explorer rebases lpVerb to this handler's offset, but can leave
+    // lpVerbW at the original merged-menu offset.
+    auto invoke = [&](UINT offset, LPCWSTR verbW) {
+        wide.lpVerb = MAKEINTRESOURCEA(offset);
+        wide.lpVerbW = verbW;
+        return cm->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&wide));
+    };
+    test(game, CMF_DEFAULTONLY, {"boot"});
+    CHECK(invoke(0, MAKEINTRESOURCEW(44)) == S_OK);
+    dispatched(L"boot "+game);
+    test(game, CMF_NORMAL, {"boot", "mount"});
+    CHECK(invoke(0, MAKEINTRESOURCEW(135)) == S_OK);
+    dispatched(L"boot "+game);
+    CHECK(invoke(1, MAKEINTRESOURCEW(136)) == S_OK);
+    dispatched(L"mount "+game);
+    CHECK(invoke(1, L"AmigaSubsystem.boot") == S_OK);
+    dispatched(L"mount "+game);
+    CHECK(invoke(2, MAKEINTRESOURCEW(1)) == E_FAIL);
+    CHECK(invoke(0, L"AmigaSubsystem.mount") == S_OK);
+    dispatched(L"mount "+game);
+    test(game, CMF_EXTENDEDVERBS, {"boot","mount","eject","boot-aga","boot-fast"}, 15);
+    CHECK(invoke(3, MAKEINTRESOURCEW(138)) == S_OK);
+    dispatched(L"boot-aga "+game);
+    CHECK(invoke(4, MAKEINTRESOURCEW(139)) == S_OK);
+    dispatched(L"boot-fast "+game);
+    test(game, CMF_EXTENDEDVERBS, {"boot"}, 10);
+    disk[0] = 0x5541452d; disk[1] = 0x31414446; // UAE-1ADF
+    test(fixture(L"Extended.adf", disk), CMF_DEFAULTONLY, {"boot"});
+    test(fixture(L"Blank.adf", std::vector<uint32_t>(901120/4)), CMF_DEFAULTONLY, {"mount"});
     disk[0] = 0x5244534b;
     test(fixture(L"Disk.hdf", disk), CMF_NORMAL, {"mount", "boot"});
     test(fixture(L"Disk.RDB", disk), CMF_NORMAL, {"mount", "boot"});
@@ -266,6 +301,6 @@ int wmain(int argc, wchar_t** argv) {
     erase(dll);
     erase(mock);
     CHECK(RemoveDirectoryW(temp.c_str()));
-    printf("Explorer DLL passed %d menu checks, COM lifetime and four real process dispatches. No registration.\n", cases);
+    printf("Explorer DLL passed %d menu checks, COM lifetime and %d real process dispatches. No registration.\n", cases, dispatches);
     return 0;
 }
