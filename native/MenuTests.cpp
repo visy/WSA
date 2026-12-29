@@ -37,6 +37,7 @@ int getdpiforwindow(HWND) { return 96; }
 void setmouseactive(int, int active) { mouseactive = active; }
 void set_config_changed() { ++updates; }
 std::vector<std::wstring> pads;
+bool wsa_gamepad(int index) { return pads.at(index) != L"Axis-only"; }
 int inputdevice_get_device_total(int type) {
     return type == IDTYPE_MOUSE ? 2 : static_cast<int>(pads.size());
 }
@@ -261,10 +262,13 @@ int main() {
     CHECK(factor(5,96,800,600,640,512,2)==5);
     SetEnvironmentVariableW(L"WSA_SCALE_PATH",nullptr);
     wsa_scale::mode = 2;
+    pads = {L"USB joystick"};
     controls::poll(&monitor);
     HMENU system = GetSystemMenu(h,FALSE);
     HMENU options = GetSubMenu(system,0);
     CHECK(options && GetMenu(h) == bar && wsa_native_scale() == 2);
+    CHECK(acquired == 1 && currprefs.jports[1].jd[0].id == JSEM_JOYS);
+    CHECK(GetMenuState(options,controls::padBase,MF_BYCOMMAND) & MF_CHECKED);
     auto reopen = [&]() {
         SendMessage(h,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(options),0);
     };
@@ -276,7 +280,16 @@ int main() {
         reopen();
         CHECK(GetMenuState(options,cmd,MF_BYCOMMAND) != static_cast<UINT>(-1));
     };
+    auto devicesChanged = [&] {
+        controls::padsChanged = true;
+        controls::poll(&monitor);
+    };
+    pads.clear();
+    devicesChanged();
+    reopen();
+    CHECK(acquired == 2 && currprefs.jports[1].jd[0].id == JSEM_KBDLAYOUT);
     CHECK(GetMenuState(options,controls::padBase,MF_BYCOMMAND) == static_cast<UINT>(-1));
+    acquired = 0;
     CHECK(GetMenuState(options,controls::scaleBase+32,MF_BYCOMMAND) & MF_CHECKED);
     for (int i = 1; i <= 5; ++i) {
         select(controls::scaleBase + i*16);
@@ -298,17 +311,45 @@ int main() {
     CHECK(currprefs.jports[0].jd[0].id == JSEM_MICE && !currprefs.input_tablet);
     select(controls::keyboardMouse);
     CHECK(currprefs.jports[0].jd[0].id == 1 && !currprefs.input_tablet);
+    // Skip incomplete and synthetic devices, bind one pad, and keep it
+    // when another arrives.
+    pads = {L"", L"Axis-only", L"USB joystick"};
+    devicesChanged();
+    CHECK(validated == 1 && acquired == 4 && currprefs.jports[1].jd[0].id == JSEM_JOYS+2);
+    CHECK(currprefs.jports[0].jd[0].id == 1 && !currprefs.input_tablet);
+    pads[0] = L"New controller";
+    devicesChanged();
+    CHECK(acquired == 4 && currprefs.jports[1].jd[0].id == JSEM_JOYS+2);
+    pads.clear();
+    devicesChanged();
+    CHECK(acquired == 5 && currprefs.jports[1].jd[0].id == JSEM_KBDLAYOUT);
     pads = {L"Pad & 1", L"Pad 2"};
+    devicesChanged();
     reopen();
+    CHECK(acquired == 6 && currprefs.jports[1].jd[0].id == JSEM_JOYS);
+    CHECK(GetMenuState(options,controls::padBase,MF_BYCOMMAND) & MF_CHECKED);
     GetMenuStringW(options,controls::padBase,text,128,MF_BYCOMMAND);
     CHECK(std::wstring(text).find(L"&&") != std::wstring::npos);
     pads[1] = L"Hot swap";
     select(controls::padBase+16); // Stale popup after device replacement.
-    CHECK(acquired == 3);
+    CHECK(acquired == 6);
     select(controls::padBase+16);
-    CHECK(validated == 1 && acquired == 4 && currprefs.jports[1].jd[0].id == JSEM_JOYS+1);
+    CHECK(validated == 1 && acquired == 7 && currprefs.jports[1].jd[0].id == JSEM_JOYS+1);
+    pads.pop_back();
+    devicesChanged();
+    CHECK(currprefs.jports[1].jd[0].id == JSEM_KBDLAYOUT);
+    pads.insert(pads.begin(),L"Hot swap");
+    devicesChanged();
+    CHECK(currprefs.jports[1].jd[0].id == JSEM_JOYS);
     select(controls::keypad);
-    CHECK(currprefs.jports[1].jd[0].id == 0);
+    pads.push_back(L"Other pad");
+    devicesChanged();
+    CHECK(currprefs.jports[1].jd[0].id == JSEM_KBDLAYOUT);
+    // WinUAE can restore a previously unplugged pad during re-enumeration.
+    changed_prefs.jports[1].jd[0].id = JSEM_JOYS;
+    devicesChanged();
+    CHECK(currprefs.jports[1].jd[0].id == JSEM_KBDLAYOUT &&
+          changed_prefs.jports[1].jd[0].id == JSEM_KBDLAYOUT);
     select(controls::fullView);
     CHECK(GetPropW(h,L"WSA.FullScreenView"));
     select(controls::fullView);

@@ -4,6 +4,8 @@
 #include <string>
 #include "scale.hpp"
 
+extern bool wsa_gamepad(int index);
+
 namespace wsa_controls {
 constexpr UINT windowsMouse = 0xb000, keyboardMouse = 0xb010, rawMouse = 0xb020;
 constexpr UINT keypad = 0xb030, fullView = 0xb040, functionKeys = 0xb050, floppyTurbo = 0xb060;
@@ -23,6 +25,9 @@ struct State {
 };
 static State state;
 static bool full = false, functionMode = false;
+// Session choices survive render window recreation and device reordering.
+static bool padsChanged = true, keypadChosen = false;
+static std::wstring chosenPad;
 
 static int scale() { return wsa_scale::current(); }
 
@@ -172,7 +177,7 @@ static void toggleScreen(AmigaMonitor* mon) {
     InvalidateRect(h,nullptr,TRUE);
 }
 
-static void apply(UINT id) {
+static void apply(UINT id, bool automatic = false) {
     if (id==nextScale) {
         wsa_scale::cycle(state.owner);
         return;
@@ -210,9 +215,9 @@ static void apply(UINT id) {
         port = 1;
     } else if (id >= padBase) {
         const int index = (id - padBase) / 16;
-        if (index >= padCount() || state.pads[index].empty()) return;
+        if (index >= padCount()) return;
         auto unique = inputdevice_get_device_unique_name(IDTYPE_JOYSTICK, index);
-        if (!unique || state.pads[index] != unique) return; // Changed while tracking.
+        if (!unique || !*unique || (!automatic && state.pads[index] != unique)) return; // Stale popup.
         device = L"joy" + std::to_wstring(index);
         port = 1;
     } else return;
@@ -222,6 +227,9 @@ static void apply(UINT id) {
         // Keep relative input for games. Mousehack competes with arrow input.
         changed_prefs.input_tablet = (id == windowsMouse &&
             (changed_prefs.input_mouse_untrap & MOUSEUNTRAP_MAGIC)) ? TABLET_MOUSEHACK : TABLET_OFF;
+    } else if (!automatic) {
+        keypadChosen = id == keypad;
+        chosenPad = keypadChosen ? L"" : state.pads[(id - padBase) / 16];
     }
     inputdevice_validate_jports(&changed_prefs, port, nullptr);
     // Let WinUAE synchronize input_tablet at vsync. Rebuild port bindings
@@ -230,9 +238,33 @@ static void apply(UINT id) {
     if (focus) inputdevice_acquire(mouseactive ? TRUE : FALSE);
 }
 
+// Run after WinUAE has enumerated and remapped the devices. Rebuilding
+// bindings clears held input, so leave a working selection alone.
+static void selectPad() {
+    const int current = changed_prefs.jports[1].jd[0].id;
+    int target = -1;
+    if (!keypadChosen) {
+        const int count = padCount();
+        for (int i = 0; i < count; ++i) {
+            auto unique = inputdevice_get_device_unique_name(IDTYPE_JOYSTICK, i);
+            auto name = inputdevice_get_device_name(IDTYPE_JOYSTICK, i);
+            if (!unique || !*unique || !name || !*name) continue;
+            if (chosenPad.empty() ? !wsa_gamepad(i) : chosenPad != unique) continue;
+            if (current == JSEM_JOYS + i) return;
+            if (target < 0) target = i;
+        }
+    }
+    if (target >= 0) apply(padBase + 16 * target, true);
+    else if (current != JSEM_KBDLAYOUT) apply(keypad, true);
+}
+
 static void poll(AmigaMonitor* mon) {
     static const bool enabled = wsa_portable();
     if (!enabled || !mon->hMainWnd || isfullscreen() != 0) return;
+    if (padsChanged) {
+        padsChanged = false;
+        selectPad();
+    }
     if (state.owner != mon->hMainWnd) {
         HMENU system = GetSystemMenu(mon->hMainWnd, FALSE);
         if (!system) return;

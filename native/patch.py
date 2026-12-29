@@ -9,6 +9,61 @@ def insert(text, old, new):
     return text.replace(old, new)
 
 
+def gamepads(path):
+    code = path.read_text(encoding='utf-8')
+    # WinUAE adds a synthetic button to axis-only devices. Don't mistake
+    # that compatibility button for a joystick's fire button.
+    anchor = 'PHIDP_PREPARSED_DATA hidpreparseddata;'
+    code = insert(code, anchor, anchor + '\n\tbool wsaSyntheticButton;')
+    anchor = 'did->buttonmappings[0] = DIJOFS_BUTTON (0);'
+    code = insert(code, anchor, 'did->wsaSyntheticButton = true;\n\t' + anchor)
+    anchor = 'static int get_joystick_num (void)'
+    code = insert(code, anchor, '''bool wsa_gamepad(int index)
+{
+    const auto& d = di_joystick[index];
+    return (d.connection == DIDC_RAW || d.connection == DIDC_DX) &&
+        !d.superdevice && d.axles >= 2 && d.buttons_real > 0 && !d.wsaSyntheticButton;
+}
+
+''' + anchor)
+    # A gamepad may supply WM_INPUT reports even when Windows won't
+    # open its HID path. Get the descriptor from the same Raw Input handle.
+    anchor = 'static bool initialize_rawinput (void)'
+    code = insert(code, anchor, '''static bool wsa_joystick_descriptor(struct didata *did)
+{
+    if (did->rawhidhandle != INVALID_HANDLE_VALUE)
+        return HidD_GetPreparsedData(did->rawhidhandle, &did->hidpreparseddata) != FALSE;
+    extern bool wsa_portable();
+    UINT bytes = 0;
+    if (!wsa_portable() || GetRawInputDeviceInfo(did->rawinput, RIDI_PREPARSEDDATA, nullptr, &bytes) != 0 ||
+        !bytes || bytes > 1024 * 1024) return false;
+    UINT size = bytes;
+    auto data = xmalloc(uae_u8, bytes);
+    if (!data || GetRawInputDeviceInfo(did->rawinput, RIDI_PREPARSEDDATA, data, &size) != bytes) {
+        xfree(data);
+        return false;
+    }
+    did->hidpreparseddata = reinterpret_cast<PHIDP_PREPARSED_DATA>(data);
+    return true;
+}
+
+static void wsa_free_descriptor(struct didata *did)
+{
+    if (did->rawhidhandle == INVALID_HANDLE_VALUE)
+        xfree(did->hidpreparseddata);
+    else
+        HidD_FreePreparsedData(did->hidpreparseddata);
+}
+
+''' + anchor)
+    code = insert(code, 'hhid != INVALID_HANDLE_VALUE && HidD_GetPreparsedData (hhid, &did->hidpreparseddata)',
+                  'wsa_joystick_descriptor(did)')
+    anchor = 'HidD_FreePreparsedData (did->hidpreparseddata);'
+    if code.count(anchor) != 2:
+        raise SystemExit('WinUAE HID descriptor lifetime changed')
+    path.write_bytes(code.replace(anchor, 'wsa_free_descriptor(did);').encode('utf-8'))
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1]) / 'od-win32'
     here = Path(__file__).resolve().parent
@@ -24,6 +79,9 @@ if __name__ == '__main__':
                   '\n\tif (wsa_menu::message(hWnd, message, wParam, lParam)) return 0;')
     anchor = 'bool handle_events (void)\n{\n\tgdb_server_poll();'
     code = insert(code, anchor, anchor + '\n\twsa_controls::poll(&AMonitors[0]);\n\twsa_menu::poll(&AMonitors[0]);')
+    anchor = 'inputdevice_devicechange(&changed_prefs);'
+    code = insert(code, anchor, anchor + '\n\t\t\twsa_controls::padsChanged = true;')
+    gamepads(dest / 'dinput.cpp')
     for name in ('intuition.hpp', 'menu.hpp', 'controls.hpp', 'scale.hpp'):
         path = dest / (name if name in ('intuition.hpp','scale.hpp') else 'wsa_' + name)
         data = (here / name).read_bytes()
